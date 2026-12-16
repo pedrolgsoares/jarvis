@@ -122,6 +122,7 @@
       <dt>FONTE</dt><dd id="pFonte">—</dd>
       <dt>DOCS</dt><dd id="pDocs">—</dd>
       <dt>MSGS</dt><dd id="pMsgs">—</dd>
+      <dt>TOKENS</dt><dd id="pTokens">—</dd>
     </dl>
     <h2>FLUXO</h2>
     <pre id="fluxo" aria-hidden="true"></pre>
@@ -238,6 +239,8 @@ $("pModelo").textContent = P.modelo || "—";
 $("pModelo").title = P.modelo || "";
 $("pDocs").textContent = P.docs != null ? `${P.docs} TRECHOS` : "—";
 $("pMsgs").textContent = P.mensagens != null ? String(P.mensagens).padStart(3, "0") : "—";
+$("pTokens").textContent = P.tokens == null ? "—"
+  : P.tokens >= 1000 ? (P.tokens / 1000).toFixed(1).replace(".", ",") + "K" : String(P.tokens);
 $("pVoz").textContent = P.voz ? "VOZ ON" : "VOZ OFF";
 if (P.creditos && P.creditos.limite) {
   const frac = P.creditos.restantes / P.creditos.limite;

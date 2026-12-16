@@ -150,6 +150,28 @@ O modelo não fica fixo no código. O `.env` define só o inicial (`OLLAMA_MODEL
 - **Terminal:** `/modelos` lista os dois; `/modelo local qwen3:8b` ou `/modelo api NOME` troca na hora; `/provedor groq` (ou `auto`) escolhe o provedor.
 - O HUD mostra o modelo em uso no painel **SISTEMA**.
 
+### 4.3 Economia de tokens
+
+O que mais pesa na conta é o histórico reenviado a cada pergunta, que cresce durante a conversa. O Jarvis economiza assim (só na nuvem; o Ollama não muda):
+
+| Variável no `.env` | Padrão | O que faz |
+|---|---|---|
+| `JARVIS_HISTORICO_API` | `6` | Mensagens antigas enviadas à nuvem (o Ollama recebe 20) |
+| `JARVIS_MAX_SAIDA` | `700` | Teto de tokens por resposta. Como as respostas são faladas, curto também economiza crédito da ElevenLabs |
+| `JARVIS_ESFORCO` | `low` | Pede menos raciocínio aos modelos que "pensam" (cobrado como saída). Se o modelo não aceitar, o parâmetro sai sozinho e não é mandado de novo |
+| `JARVIS_LIMITE_TOKENS` | `0` | Limite por sessão: ao passar, a nuvem desliga até zerar o contador. `0` = sem limite |
+| `JARVIS_PRECO_ENTRADA` / `JARVIS_PRECO_SAIDA` | vazio | US$ por 1 milhão de tokens do seu modelo, só para estimar o custo |
+
+Onde ver o gasto:
+- **Em cada resposta da nuvem:** `▸ fonte: llm-api · gpt-4o-mini · 812 → 95 tokens · ~US$ 0,00018`.
+- **Na barra lateral, em Gasto na nuvem:** chamadas, tokens, custo estimado, barra do limite e o botão **Zerar contador**.
+- **No HUD:** o total aparece no painel SISTEMA (linha TOKENS).
+- **No terminal:** depois de cada resposta, e com `/gasto` (`/gasto zerar` recomeça a conta).
+
+Se aparecer "o teto de 700 tokens acabou antes da resposta", o modelo gastou tudo pensando: aumente `JARVIS_MAX_SAIDA` ou troque por um modelo que não pensa (como o `gpt-4o-mini`). Esses tokens são cobrados e entram na conta.
+
+Dicas: no modo `auto`, o Ollama responde primeiro e a nuvem só entra se ele falhar. E `/guardar` (ou o botão **Guardar última resposta na base**) faz a mesma pergunta ser respondida de graça da próxima vez.
+
 ## 5. Web: clima e busca
 
 Funciona sem chave nenhuma.
@@ -323,6 +345,7 @@ O painel **ElevenLabs** na barra lateral mostra o status da API e quantos crédi
 - [x] HUD animado (`jarvis_hud.html`): reator arc, anéis, radar, espectro e osciloscópio que reagem ao volume real da voz, com painéis de telemetria
 - [x] Tema de HUD no Streamlit (CSS + `.streamlit/config.toml`): chat em painéis, botões angulares, fontes Orbitron e Share Tech Mono
 - [x] Instruções para Linux
+- [x] Economia na nuvem: histórico curto, teto de resposta, raciocínio baixo, contador de tokens e custo, limite por sessão
 - [x] Sequência de inicialização com sons sintetizados (Web Audio) e saudação falada
 - [x] IA na nuvem de 8 provedores (Anthropic e compatíveis com a API da OpenAI), com detecção pela chave (`jarvis_provedores.py`)
 - [x] Chaves de API só na sessão, sem gravar em disco (`jarvis_segredos.py`)
@@ -357,8 +380,56 @@ O painel **ElevenLabs** na barra lateral mostra o status da API e quantos crédi
 - [ ] RAG com embeddings (por exemplo `nomic-embed-text` no Ollama) no lugar do TF-IDF, que só compara palavras iguais
 - [ ] Ferramentas (hora, data, calculadora, arquivos locais) escolhidas pelo modelo
 - [ ] Indicar a fonte e o link nas respostas vindas da web
+- [ ] Trocar o `conhecimento.json` por um banco SQLite (ver "Banco de dados local" abaixo)
 
 **Interface**
 - [ ] Mostrar na tela o motor de voz em uso e o último erro da voz (hoje só aparece no terminal ou no `python jarvis_voz.py`)
 - [ ] Tema claro e ajuste do HUD para telas pequenas
 - [ ] Empacotar com um atalho que sobe o Ollama e o Streamlit juntos
+
+### Banco de dados local
+
+Hoje as frases que o Jarvis aprende ficam em `conhecimento.json`, que é regravado **inteiro** a cada `/guardar`. Para poucas frases, funciona, mas tem limites:
+
+- Se o programa fechar no meio da gravação, o arquivo pode ficar corrompido, e a base inteira se perde.
+- Com duas abas (ou o terminal e a interface) gravando ao mesmo tempo, uma sobrescreve a outra.
+- Não guarda nada além da pergunta e das respostas: não dá para saber quando a frase foi aprendida, de onde veio a resposta nem quantas vezes foi usada.
+- Fica mais lento conforme cresce, porque é lido e regravado por completo.
+
+**Recomendação: SQLite.**
+
+- **Já vem com o Python** (`import sqlite3`): nada para instalar, nenhuma dependência nova no `requirements.txt`.
+- **Sem servidor:** o banco é um único arquivo (`conhecimento.db`). Para fazer backup, basta copiar o arquivo.
+- **Gravação segura:** cada `/guardar` é uma transação. Se o programa cair no meio, o banco continua íntegro.
+- **Aguenta acessos simultâneos** do terminal e da interface.
+- **Cresce sem pesar:** só lê e grava o que precisa. Se um dia o TF-IDF ficar pequeno, tem busca de texto pronta (FTS5).
+- **Fácil de olhar:** dá para abrir com o [DB Browser for SQLite](https://sqlitebrowser.org/) ou com `sqlite3 conhecimento.db` no terminal.
+
+Esquema sugerido:
+
+```sql
+CREATE TABLE IF NOT EXISTS frases (
+    id         INTEGER PRIMARY KEY,
+    pergunta   TEXT NOT NULL,          -- já normalizada (sem acento, minúscula), como hoje
+    resposta   TEXT NOT NULL,
+    fonte      TEXT,                   -- semente, ensinada, llm-local, llm-api, docs...
+    criada_em  TEXT DEFAULT (datetime('now', 'localtime')),
+    usos       INTEGER DEFAULT 0,      -- quantas vezes foi respondida (ajuda a limpar o que nunca é usado)
+    UNIQUE (pergunta, resposta)        -- a mesma resposta não entra duas vezes
+);
+CREATE INDEX IF NOT EXISTS idx_frases_pergunta ON frases (pergunta);
+```
+
+Como migrar sem perder nada:
+1. Trocar só `carregar()` e `salvar()` no `jarvis_classico.py`. O resto do Jarvis continua recebendo o mesmo dicionário `{pergunta: [respostas]}`, então o TF-IDF não muda.
+2. Na primeira execução, se o `conhecimento.db` não existir e o `conhecimento.json` existir, importar tudo do JSON (com `fonte = 'importada'`) e manter o JSON como backup.
+3. Ao guardar, usar `INSERT OR IGNORE`, para não duplicar, e incrementar `usos` quando a resposta vier da base.
+4. Decidir se o banco vai para o git. Para manter as frases versionadas como hoje, não coloque o `conhecimento.db` no `.gitignore`. Para ficar só na sua máquina, coloque.
+
+Alternativas consideradas e por que não:
+
+| Opção | Por que não |
+|---|---|
+| TinyDB | Pacote extra e, por baixo, continua sendo um JSON regravado inteiro |
+| DuckDB | Feito para análise de grandes volumes; pesado para uma lista de frases |
+| PostgreSQL, MySQL, MongoDB, Redis | Exigem um servidor rodando o tempo todo, o que é exagero para um assistente pessoal |

@@ -168,7 +168,7 @@ def saudacao() -> bytes | None:
     if not st.session_state.get("voz", True):
         return None
     hora = datetime.now().hour
-    periodo = "Bom dia" if 5 <= hora < 12 else "Boa tarde" if 12 <= hora < 18 else "Boa noite"  # 0h-4h é noite
+    periodo = "Bom dia, Senhor Pedro" if 5 <= hora < 12 else "Boa tarde, Senhor Pedro" if 12 <= hora < 18 else "Boa noite, Senhor Pedro"  # 0h-4h é noite
     try:
         return gerar_mp3(f"{periodo}. Todos os sistemas online. Em que posso ajudar?")
     except VozIndisponivel:
@@ -200,6 +200,7 @@ def telemetria(jarvis: Jarvis) -> dict:
         "voz": st.session_state.get("voz", True),
         "base": len(jarvis.base),
         "motorVoz": motor_voz(),
+        "tokens": jarvis.tokens_usados(),
         "creditos": creditos,
     }
 
@@ -364,6 +365,12 @@ with st.sidebar:
     if st.button("Reiniciar sistemas", help="Mostra de novo a sequência de inicialização."):
         st.session_state.iniciado = False
 
+    st.subheader("Gasto na nuvem")
+    area_gasto = st.container()  # preenchido no fim da página, depois da resposta (ver painel_gasto)
+    if st.button("Zerar contador"):
+        jarvis.zerar_gasto()
+        st.rerun()
+
     st.subheader("Protocolos")
     if st.button("Guardar última resposta na base"):
         if jarvis.ultima and jarvis.ultima[2] in FONTES_GUARDAVEIS:
@@ -408,11 +415,42 @@ desenhar_rede(area_rede, "ocioso", boot=primeira_vez)
 if not st.session_state.mensagens:
     st.caption("Às suas ordens. Busco na base, nas suas anotações, na web e no modelo, nessa ordem.")
 
+def painel_gasto() -> None:
+    """Contadores de tokens/custo. Desenhado por último para já incluir a resposta desta rodada."""
+    g = jarvis.gasto
+    col1, col2 = st.columns(2)
+    col1.metric("Chamadas", g["chamadas"])
+    col2.metric("Tokens", f"{jarvis.tokens_usados():,}".replace(",", "."))
+    detalhe = f"{g['entrada']:,} de entrada · {g['saida']:,} de saída".replace(",", ".")
+    if g["raciocinio"]:
+        detalhe += f" ({g['raciocinio']:,} pensando)".replace(",", ".")
+    st.caption(detalhe)
+    if (custo := jarvis.custo(g)) is not None:
+        st.caption(f"Custo estimado: ~US$ {custo:.4f}".replace(".", ","))
+    else:
+        st.caption("Custo: defina JARVIS_PRECO_ENTRADA e JARVIS_PRECO_SAIDA no .env para estimar.")
+    if jarvis.limite_tokens:
+        st.progress(min(jarvis.tokens_usados() / jarvis.limite_tokens, 1.0),
+                    text=f"Limite da sessão: {jarvis.tokens_usados():,} de {jarvis.limite_tokens:,}".replace(",", "."))
+
+
+def legenda(fonte: str, uso: dict | None) -> str:
+    """'▸ fonte: llm-api · gpt-4o-mini · 812 → 95 tokens · ~US$ 0,00018'"""
+    texto = f"▸ fonte: {fonte}"
+    if uso:
+        texto += f" · {uso['modelo']} · {uso['entrada']} → {uso['saida']} tokens"
+        if uso.get("raciocinio"):
+            texto += f" ({uso['raciocinio']} pensando)"
+        if uso.get("custo") is not None:
+            texto += f" · ~US$ {uso['custo']:.5f}".replace(".", ",")
+    return texto
+
+
 for mensagem in st.session_state.mensagens:
     with st.chat_message(mensagem["papel"]):
         st.markdown(remover_tags(mensagem["texto"]))  # tags de emoção só servem para a voz
         if mensagem.get("fonte"):
-            st.caption(f"▸ fonte: {mensagem['fonte']}")
+            st.caption(legenda(mensagem["fonte"], mensagem.get("uso")))
 
 entrada = st.chat_input("Aguardando comando…")
 if entrada:
@@ -422,10 +460,13 @@ if entrada:
 
     desenhar_rede(area_rede, "pensando")
     with st.chat_message("assistant"):
+        gastos: list[dict] = []
+        jarvis.ao_gastar = gastos.append  # só o gasto DESTA resposta
         resposta, fonte = responder(jarvis, entrada)
+        uso = gastos[-1] if gastos and fonte == "llm-api" else None
         st.markdown(remover_tags(resposta))
-        st.caption(f"▸ fonte: {fonte}")
-    st.session_state.mensagens.append({"papel": "assistant", "texto": resposta, "fonte": fonte})
+        st.caption(legenda(fonte, uso))
+    st.session_state.mensagens.append({"papel": "assistant", "texto": resposta, "fonte": fonte, "uso": uso})
 
     audio = None
     if st.session_state.voz:
@@ -434,3 +475,6 @@ if entrada:
         except VozIndisponivel as erro:
             st.toast(f"Sem voz agora: {erro}")
     desenhar_rede(area_rede, "falando" if audio else "ocioso", audio)
+
+with area_gasto:
+    painel_gasto()

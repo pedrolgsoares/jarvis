@@ -58,7 +58,14 @@ NAO_CHAT = ("embed", "tts", "whisper", "dall-e", "moderation", "transcribe", "au
 
 
 class ErroProvedor(Exception):
-    """Falha ao falar com o provedor (sem chave, HTTP 4xx/5xx, sem internet...)."""
+    """Falha ao falar com o provedor (sem chave, HTTP 4xx/5xx, sem internet...).
+
+    `uso` vem preenchido quando o provedor cobrou tokens mesmo sem entregar resposta.
+    """
+
+    def __init__(self, mensagem: str, uso: dict | None = None) -> None:
+        super().__init__(mensagem)
+        self.uso = uso
 
 
 def detectar(chave: str | None) -> str | None:
@@ -148,28 +155,89 @@ def modelo_padrao(pid: str, modelos: list[tuple[str, str]]) -> str | None:
     return ids[0] if ids else None
 
 
-def conversar(pid: str, chave: str, modelo: str, sistema: str, mensagens: list[dict]) -> str:
-    """Manda a conversa e devolve o texto da resposta."""
+# Parâmetros de economia que algum modelo recusou (HTTP 400): não mandar de novo para ele.
+_RECUSADOS: dict[tuple[str, str], set[str]] = {}
+# Como cada parâmetro aparece na mensagem de erro do provedor
+_SINAIS_DE_ERRO = {"reasoning_effort": ("reasoning_effort", "reasoning"),
+                   "output_config": ("output_config", "effort"),
+                   "max_completion_tokens": ("max_completion_tokens",)}
+
+
+def _postar(pid: str, modelo: str, url: str, cabecalhos: dict, corpo: dict, opcionais: tuple[str, ...]) -> dict:
+    """POST que tira os parâmetros opcionais que o modelo não aceita e tenta de novo (uma vez).
+
+    Uma recusa por parâmetro inválido (HTTP 400) não é cobrada: só custa uma ida e volta.
+    """
+    recusados = _RECUSADOS.setdefault((pid, modelo), set())
+    corpo = {k: v for k, v in corpo.items() if k not in recusados}
+    try:
+        return _http(url, cabecalhos, corpo)
+    except ErroProvedor as erro:
+        texto = str(erro).lower()
+        culpados = {k for k in opcionais if k in corpo and texto.startswith("http 400")
+                    and any(sinal in texto for sinal in _SINAIS_DE_ERRO.get(k, (k,)))}
+        if not culpados:
+            raise
+        recusados |= culpados
+        return _http(url, cabecalhos, {k: v for k, v in corpo.items() if k not in culpados})
+
+
+def conversar(pid: str, chave: str, modelo: str, sistema: str, mensagens: list[dict],
+              max_saida: int = 700, esforco: str = "low") -> tuple[str, dict]:
+    """Manda a conversa e devolve (texto, uso).
+
+    uso = {"entrada": tokens enviados, "saida": tokens gerados (inclui o raciocínio),
+           "raciocinio": parte da saída gasta pensando, quando o provedor informa}
+
+    Economia:
+      max_saida  teto de tokens da resposta (as respostas são faladas: curtas é melhor).
+      esforco    "low" pede menos raciocínio aos modelos que pensam; "" não manda nada.
+                 Se o modelo recusar o parâmetro, ele é tirado sozinho (ver _postar).
+    """
     info = PROVEDORES[pid]
     if info["tipo"] == "anthropic":
-        dados = _http(f"{info['base']}/messages", _cabecalhos(pid, chave),
-                      {"model": modelo, "max_tokens": 1024, "system": sistema, "messages": mensagens})
+        corpo = {"model": modelo, "max_tokens": max_saida, "system": sistema, "messages": mensagens}
+        if esforco:
+            corpo["output_config"] = {"effort": esforco}
+        dados = _postar(pid, modelo, f"{info['base']}/messages", _cabecalhos(pid, chave), corpo, ("output_config",))
         try:
-            texto = "".join(b["text"] for b in dados["content"] if b.get("type") == "text")
+            texto = "".join(b.get("text", "") for b in dados["content"] if b.get("type") == "text")
         except (KeyError, TypeError) as erro:
             raise ErroProvedor(f"resposta inesperada: {str(dados)[:100]}") from erro
+        bruto = dados.get("usage") or {}
+        uso = {"entrada": int(bruto.get("input_tokens", 0)) + int(bruto.get("cache_read_input_tokens") or 0)
+                          + int(bruto.get("cache_creation_input_tokens") or 0),
+               "saida": int(bruto.get("output_tokens", 0)), "raciocinio": 0}
+        cortado = dados.get("stop_reason") == "max_tokens"
     else:
-        # Sem limite de tokens de propósito: modelos de raciocínio da OpenAI recusam "max_tokens"
-        dados = _http(f"{info['base']}/chat/completions", _cabecalhos(pid, chave),
-                      {"model": modelo, "messages": [{"role": "system", "content": sistema}] + mensagens})
+        corpo = {"model": modelo, "messages": [{"role": "system", "content": sistema}] + mensagens}
+        opcionais: tuple[str, ...] = ()
+        if pid == "openai":
+            # A OpenAI usa max_completion_tokens (os modelos que pensam recusam max_tokens)
+            corpo["max_completion_tokens"] = max_saida
+            opcionais = ("max_completion_tokens",)
+            if esforco:
+                corpo["reasoning_effort"] = esforco  # modelos sem raciocínio recusam: sai sozinho
+                opcionais += ("reasoning_effort",)
+        else:
+            corpo["max_tokens"] = max_saida
+        dados = _postar(pid, modelo, f"{info['base']}/chat/completions", _cabecalhos(pid, chave), corpo, opcionais)
         try:
-            conteudo = dados["choices"][0]["message"]["content"]
+            escolha = dados["choices"][0]
+            conteudo = escolha["message"]["content"]
         except (KeyError, IndexError, TypeError) as erro:
             raise ErroProvedor(f"resposta inesperada: {str(dados)[:100]}") from erro
         if isinstance(conteudo, list):  # alguns devolvem blocos [{type: text, text: ...}]
             conteudo = "".join(b.get("text", "") for b in conteudo if isinstance(b, dict))
         texto = conteudo or ""
+        bruto = dados.get("usage") or {}
+        detalhes = bruto.get("completion_tokens_details") or {}
+        uso = {"entrada": int(bruto.get("prompt_tokens") or 0), "saida": int(bruto.get("completion_tokens") or 0),
+               "raciocinio": int(detalhes.get("reasoning_tokens") or 0)}
+        cortado = escolha.get("finish_reason") == "length"
     texto = texto.strip()
     if not texto:
-        raise ErroProvedor("resposta vazia")
-    return texto
+        if cortado:  # gastou o teto inteiro pensando e não sobrou nada para a resposta
+            raise ErroProvedor(f"o teto de {max_saida} tokens acabou antes da resposta (aumente JARVIS_MAX_SAIDA)", uso)
+        raise ErroProvedor("resposta vazia", uso)
+    return texto, uso

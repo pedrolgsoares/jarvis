@@ -35,6 +35,12 @@ Variáveis de ambiente (todas opcionais):
     JARVIS_PROVEDOR    (auto = pela chave; ou anthropic, openai, gemini, groq...)
     JARVIS_MODELO_API  (modelo da nuvem; vazio = escolhe um da lista do provedor)
     ANTHROPIC_MODEL    (nome antigo, ainda aceito quando o provedor é a Anthropic)
+  Economia na nuvem (as chamadas locais, ao Ollama, não são afetadas):
+    JARVIS_HISTORICO_API  mensagens antigas enviadas à nuvem (padrão 6; o Ollama recebe 20)
+    JARVIS_MAX_SAIDA      teto de tokens por resposta (padrão 700)
+    JARVIS_ESFORCO        raciocínio dos modelos que pensam: low (padrão) | medium | high | vazio
+    JARVIS_LIMITE_TOKENS  limite de tokens por sessão; ao passar, a nuvem desliga (0 = sem limite)
+    JARVIS_PRECO_ENTRADA / JARVIS_PRECO_SAIDA  US$ por 1 milhão de tokens, só para estimar o custo
     JARVIS_DOCS_NA_API (1 = permite enviar trechos dos seus docs para a API; padrão: NÃO)
     JARVIS_VOZ         (parte do nome da voz, ex.: "maria")
     JARVIS_VELOCIDADE  (palavras por minuto da fala; padrão 185)
@@ -78,6 +84,22 @@ OLLAMA_MODELO = os.getenv("OLLAMA_MODEL", "llama3.2")
 PROVEDOR = os.getenv("JARVIS_PROVEDOR", "auto").strip().lower()
 API_MODELO = os.getenv("JARVIS_MODELO_API", "").strip()
 DOCS_NA_API = os.getenv("JARVIS_DOCS_NA_API") == "1"
+
+
+def _numero(nome: str, padrao: float) -> float:
+    try:
+        return float(os.getenv(nome, "").replace(",", ".") or padrao)
+    except ValueError:
+        return padrao
+
+
+# Economia na nuvem: o histórico reenviado é o que mais pesa na conta (cresce a cada pergunta)
+HISTORICO_API = int(_numero("JARVIS_HISTORICO_API", 6))
+MAX_SAIDA = int(_numero("JARVIS_MAX_SAIDA", 700))
+ESFORCO = os.getenv("JARVIS_ESFORCO", "low").strip().lower()
+LIMITE_TOKENS = int(_numero("JARVIS_LIMITE_TOKENS", 0))
+PRECO_ENTRADA = _numero("JARVIS_PRECO_ENTRADA", 0)  # US$ por 1 milhão de tokens
+PRECO_SAIDA = _numero("JARVIS_PRECO_SAIDA", 0)
 
 LIMIAR_BASE = 0.5   # similaridade mínima para responder direto da base aprendida
 LIMIAR_DOCS = 0.15  # similaridade mínima para um trecho de documento ser considerado
@@ -351,10 +373,16 @@ class Jarvis:
         # Por padrão, progresso é ignorado e avisos vão para o print.
         self.ao_progresso: Callable[[str], None] = lambda _mensagem: None
         self.ao_avisar: Callable[[str], None] = print
+        self.ao_gastar: Callable[[dict], None] = lambda _uso: None  # avisado a cada chamada à nuvem
+
+        # Gasto na nuvem desde que o Jarvis subiu (ou desde o último zerar_gasto)
+        self.limite_tokens = LIMITE_TOKENS
+        self.gasto = {"chamadas": 0, "entrada": 0, "saida": 0, "raciocinio": 0}
+        self.ultimo_uso: dict | None = None
 
     # ---- memória de conversa -------------------------------------------
-    def janela(self) -> list[dict]:
-        recorte = self.historico[-MAX_MENSAGENS:]
+    def janela(self, limite: int = MAX_MENSAGENS) -> list[dict]:
+        recorte = self.historico[-limite:] if limite > 0 else []
         while recorte and recorte[0]["role"] != "user":  # a API exige começar por 'user'
             recorte = recorte[1:]
         return recorte
@@ -409,17 +437,60 @@ class Jarvis:
         if not modelo:
             raise Indisponivel(f"não consegui listar os modelos de {provedores.PROVEDORES[pid]['nome']}: "
                                "escolha um (ou /modelo api NOME)")
+        if self.limite_tokens and self.tokens_usados() >= self.limite_tokens:
+            raise Indisponivel(f"limite de {self.limite_tokens} tokens da sessão atingido (zere o contador para liberar)")
         try:
-            return provedores.conversar(pid, chave, modelo, SYSTEM_PROMPT, mensagens)
+            texto, uso = provedores.conversar(pid, chave, modelo, SYSTEM_PROMPT, mensagens,
+                                              max_saida=MAX_SAIDA, esforco=ESFORCO)
         except provedores.ErroProvedor as erro:
+            if erro.uso:  # o provedor cobrou mesmo sem resposta: entra na conta
+                self._registrar_gasto(erro.uso, pid, modelo)
             raise Indisponivel(str(erro)) from erro
+        self._registrar_gasto(uso, pid, modelo)
+        return texto
+
+    def _registrar_gasto(self, uso: dict, pid: str, modelo: str) -> None:
+        self.gasto["chamadas"] += 1
+        for campo in ("entrada", "saida", "raciocinio"):
+            self.gasto[campo] += uso.get(campo, 0)
+        self.ultimo_uso = {**uso, "provedor": pid, "modelo": modelo, "custo": self.custo(uso)}
+        self.ao_gastar(self.ultimo_uso)
+
+    # ---- gasto na nuvem ---------------------------------------------------
+    def tokens_usados(self) -> int:
+        return self.gasto["entrada"] + self.gasto["saida"]
+
+    @staticmethod
+    def custo(uso: dict) -> float | None:
+        """Custo estimado em US$, se os preços estiverem no .env; senão None."""
+        if not (PRECO_ENTRADA or PRECO_SAIDA):
+            return None
+        return (uso.get("entrada", 0) * PRECO_ENTRADA + uso.get("saida", 0) * PRECO_SAIDA) / 1_000_000
+
+    def zerar_gasto(self) -> None:
+        self.gasto = {"chamadas": 0, "entrada": 0, "saida": 0, "raciocinio": 0}
+        self.ultimo_uso = None
+
+    def resumo_gasto(self) -> str:
+        g = self.gasto
+        texto = f"nuvem: {g['chamadas']} chamada(s), {g['entrada']} tokens de entrada, {g['saida']} de saída"
+        if g["raciocinio"]:
+            texto += f" ({g['raciocinio']} pensando)"
+        if (custo := self.custo(g)) is not None:
+            texto += f", ~US$ {custo:.4f}"
+        if self.limite_tokens:
+            texto += f" | limite {self.tokens_usados()}/{self.limite_tokens}"
+        return texto
 
     def perguntar_llm(self, pergunta: str, trechos: list[tuple[str, str, float]],
                       contexto_web: str = "") -> tuple[str, str]:
         funcoes = {"local": self.llm_local, "api": self.llm_api}
-        pid, _, modelo = self.nuvem() if self.modo != "local" else (None, None, None)
-        nuvem = f"{provedores.PROVEDORES[pid]['nome']}, {modelo}" if pid else "nuvem"
-        nomes = {"local": f"ao Ollama ({self.modelo_local})", "api": f"à API ({nuvem})"}
+
+        def descrever(nome: str) -> str:  # só consulta a nuvem se for mesmo usá-la
+            if nome == "local":
+                return f"ao Ollama ({self.modelo_local})"
+            pid, _, modelo = self.nuvem()
+            return f"à API ({provedores.PROVEDORES[pid]['nome']}, {modelo})" if pid else "à API"
         ordem = {"auto": ["local", "api"], "local": ["local"], "api": ["api"]}[self.modo]
         falhas: list[str] = []
 
@@ -432,11 +503,12 @@ class Jarvis:
                 prompt = f"{contexto_web}\n\nPergunta: {pergunta}"
             else:
                 prompt = montar_prompt(pergunta, trechos) if usa_docs else pergunta
-            mensagens = self.janela() + [{"role": "user", "content": prompt}]
+            historico = self.janela(HISTORICO_API if nome == "api" else MAX_MENSAGENS)  # nuvem: menos histórico
+            mensagens = historico + [{"role": "user", "content": prompt}]
 
             contexto = (" com resultados da web" if contexto_web
                         else f" com {descrever_trechos(trechos)}" if usa_docs else "")
-            self.ao_progresso(f"perguntando {nomes[nome]}{contexto}")
+            self.ao_progresso(f"perguntando {descrever(nome)}{contexto}")
             try:
                 return funcoes[nome](mensagens), f"llm-{nome}"
             except Indisponivel as erro:
@@ -546,7 +618,8 @@ class Jarvis:
             f"base aprendida: {len(self.base)} frases\n"
             f"documentos: {len(self.docs.trechos)} trechos em {PASTA_DOCS.name}/\n"
             f"Ollama ({OLLAMA_URL}, modelo {self.modelo_local}): {'ativo' if ollama_ativo() else 'inativo'}\n"
-            f"{self._status_nuvem()}"
+            f"{self._status_nuvem()}\n"
+            f"{self.resumo_gasto()}"
             f"{' | docs liberados para a API' if DOCS_NA_API else ' | docs NÃO enviados à API'}"
         )
 
@@ -559,6 +632,7 @@ AJUDA = """Comandos:
   /provedor X  X = auto (pela chave) | anthropic | openai | gemini | groq | openrouter | deepseek | mistral | xai
   /chave ia|elevenlabs   digita uma chave sem mostrar na tela; fica só na memória
   /esquecer    apaga da memória as chaves digitadas com /chave
+  /gasto       tokens e custo estimado na nuvem (/gasto zerar recomeça a conta)
   /voz on|off  liga ou desliga a fala (sem argumento: mostra o estado)
   /calar       para de falar as respostas que estavam na fila
   /guardar     salva a última resposta do modelo/docs na base aprendida
@@ -657,6 +731,11 @@ def main() -> None:
             else:
                 print("Jarvis: use /provedor auto ou um de: " + ", ".join(provedores.PROVEDORES))
             continue
+        if comando == "/gasto":
+            if argumento.strip() == "zerar":
+                jarvis.zerar_gasto()
+            print(f"Jarvis: {jarvis.resumo_gasto()}")
+            continue
         if comando == "/esquecer":
             segredos.esquecer()
             print("Jarvis: chaves digitadas apagadas da memória (as do .env continuam).")
@@ -700,6 +779,10 @@ def main() -> None:
             continue
         resposta, fonte = resultado
         print(f"Jarvis [{fonte}]: {resposta}")
+        if fonte == "llm-api" and jarvis.ultimo_uso:
+            u = jarvis.ultimo_uso
+            custo = f", ~US$ {u['custo']:.5f}" if u["custo"] is not None else ""
+            print(f"  [{u['modelo']}: {u['entrada']} -> {u['saida']} tokens{custo}]")
         voz.falar(resposta)  # [VOZ] fala em segundo plano; você já pode digitar
 
     voz.encerrar()  # [VOZ]

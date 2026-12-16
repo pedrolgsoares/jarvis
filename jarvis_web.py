@@ -14,6 +14,7 @@ Variáveis de ambiente (opcionais, podem ficar no .env):
 import json
 import os
 import re
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -43,7 +44,11 @@ _ATUAL = re.compile(
 )
 _NAO_CIDADE = {"hoje", "amanhã", "amanha", "agora", "aqui", "lá", "la", "fora", "semana", "manhã",
                "manha", "tarde", "noite", "como", "vai", "está", "esta", "tempo", "clima",
-               "previsão", "previsao", "temperatura", "chuva", "que", "quanto", "qual"}
+               "previsão", "previsao", "temperatura", "chuva", "que", "quanto", "qual",
+               # palavras comuns que vêm depois de "de", "na", "em"... e não são cidade
+               "a", "o", "as", "os", "um", "uma", "cidade", "minha", "nossa", "meu", "nosso", "sua",
+               "saber", "gostaria", "queria", "quero", "favor", "dia", "hj", "jarvis", "mim", "você",
+               "voce", "novo", "graus", "sensação", "sensacao", "máxima", "maxima", "mínima", "minima"}
 
 
 def pergunta_de_clima(texto: str) -> bool:
@@ -55,8 +60,9 @@ def pergunta_atual(texto: str) -> bool:
     return WEB_LIGADA and bool(_ATUAL.search(texto))
 
 
-def _cidade_da_pergunta(texto: str) -> str:
-    """'clima em São Paulo hoje' -> 'São Paulo'. Sem cidade citada, usa JARVIS_CIDADE."""
+def _candidatos(texto: str) -> list[str]:
+    """Trechos da pergunta que podem ser cidade, na ordem: 'clima em São Paulo hoje' -> ['São Paulo']."""
+    candidatos: list[str] = []
     # lookahead: os candidatos podem se sobrepor ("do tempo para amanhã em curitiba" tem dois)
     for achado in re.finditer(r"(?=\b(?:em|para|pra|de|do|da|na|no)\s+((?:[^\W\d_]+[ -]?){1,4}))", texto, re.IGNORECASE):
         palavras: list[str] = []
@@ -64,9 +70,49 @@ def _cidade_da_pergunta(texto: str) -> str:
             if palavra.lower().strip("?!.,") in _NAO_CIDADE:
                 break
             palavras.append(palavra.strip("?!.,"))
-        if palavras:
-            return " ".join(palavras)
-    return os.getenv("JARVIS_CIDADE", "").strip()
+        if palavras and " ".join(palavras) not in candidatos:
+            candidatos.append(" ".join(palavras))
+    return candidatos
+
+
+def _cidade_da_pergunta(texto: str) -> str:
+    """'clima em São Paulo hoje' -> 'São Paulo'. Sem cidade citada, usa JARVIS_CIDADE."""
+    candidatos = _candidatos(texto)
+    return candidatos[0] if candidatos else os.getenv("JARVIS_CIDADE", "").strip()
+
+
+def _palavras(texto: str) -> list[str]:
+    """Palavras sem acento e em minúsculas: 'São Paulo' -> ['sao', 'paulo']."""
+    sem_acento = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
+    return re.findall(r"[a-z]+", sem_acento.lower())
+
+
+def _bate(nome_pedido: str, local: dict) -> bool:
+    """O lugar achado corresponde ao que foi pedido? Cada palavra pedida tem de existir no nome.
+
+    'rio' -> 'Rio de Janeiro' sim; 'saber a' -> 'Saber Andar' não ('a' não é palavra do nome).
+    Sem isso, o serviço de mapas devolve o lugar mais parecido com qualquer coisa.
+    """
+    nome = set(_palavras(local.get("name", "")))
+    return bool(nome) and all(p in nome for p in _palavras(nome_pedido))
+
+
+def _geocodificar(cidade: str) -> dict | None:
+    """Lugar (com latitude/longitude) para o nome, ou None se nada bater de verdade."""
+    palavras = cidade.split()
+    while palavras:  # "Guarabira Paraíba" não existe: tira palavras do fim até achar
+        nome = " ".join(palavras)
+        for local in _obter_json(GEOCODIFICACAO_URL, {"name": nome, "count": 5, "language": "pt",
+                                                      "country_code": PAIS}).get("results") or []:
+            if _bate(nome, local):
+                return local
+        palavras.pop()
+    # cidade fora do país padrão: tenta no mundo todo
+    for local in _obter_json(GEOCODIFICACAO_URL, {"name": cidade, "count": 5,
+                                                  "language": "pt"}).get("results") or []:
+        if _bate(cidade, local):
+            return local
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -104,23 +150,18 @@ def _descrever_codigo(codigo: int) -> str:
 
 def clima(pergunta: str) -> str:
     """Resposta falada com o tempo agora (ou amanhã, se a pergunta pedir)."""
-    cidade = _cidade_da_pergunta(pergunta)
-    if not cidade:
+    # Tenta cada trecho da pergunta que pode ser cidade; nenhum bateu: a cidade padrão do .env
+    padrao = os.getenv("JARVIS_CIDADE", "").strip()
+    tentativas = _candidatos(pergunta) + ([padrao] if padrao else [])
+    if not tentativas:
         raise WebIndisponivel("diga a cidade, ou defina JARVIS_CIDADE no .env")
-
-    achados = None
-    palavras = cidade.split()
-    while palavras and not achados:  # "Guarabira Paraíba" não existe: tira palavras do fim até achar
-        nome = " ".join(palavras)
-        achados = _obter_json(GEOCODIFICACAO_URL, {"name": nome, "count": 1, "language": "pt",
-                                                   "country_code": PAIS}).get("results")
-        palavras.pop()
-    if not achados:  # cidade fora do país padrão: tenta no mundo todo
-        achados = _obter_json(GEOCODIFICACAO_URL, {"name": cidade.split()[0], "count": 1,
-                                                   "language": "pt"}).get("results")
-    if not achados:
-        raise WebIndisponivel(f"não achei a cidade '{cidade}'")
-    local = achados[0]
+    local = None
+    for cidade in tentativas:
+        local = _geocodificar(cidade)
+        if local:
+            break
+    if not local:
+        raise WebIndisponivel(f"não achei a cidade '{tentativas[0]}'")
 
     dados = _obter_json(PREVISAO_URL, {
         "latitude": local["latitude"], "longitude": local["longitude"], "timezone": "auto",
