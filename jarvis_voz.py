@@ -50,6 +50,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import jarvis_segredos as segredos
+
 try:  # lê o .env (chaves e configurações) antes de qualquer os.getenv deste arquivo
     from dotenv import load_dotenv
     load_dotenv()
@@ -336,7 +338,7 @@ class MotorSistema:
 
 def _requisitar_eleven(caminho: str, corpo: dict | None = None, timeout: float = 60) -> bytes:
     """Chamada HTTP à ElevenLabs só com a biblioteca padrão (mesmo estilo do post_json)."""
-    chave = os.getenv("ELEVENLABS_API_KEY")
+    chave = segredos.obter(segredos.ELEVEN_CHAVE)
     if not chave:
         raise VozIndisponivel("ELEVENLABS_API_KEY não definida")
     requisicao = urllib.request.Request(
@@ -366,7 +368,7 @@ def _audio_elevenlabs(texto: str) -> tuple[Path, bool]:
 
     Devolve (arquivo, veio_do_cache). Texto repetido nunca é cobrado duas vezes.
     """
-    voz = os.getenv("ELEVENLABS_VOICE_ID")
+    voz = segredos.obter(segredos.ELEVEN_VOZ)
     if not voz:
         raise VozIndisponivel("ELEVENLABS_VOICE_ID não definida")
     assinatura = f"eleven|{voz}|{ELEVEN_MODELO}|{ELEVEN_ESTABILIDADE}|{texto}"
@@ -395,7 +397,7 @@ class MotorElevenLabs:
     aceita_tags = True  # a Voz só manda [laughs] etc. para motores que declaram isso
 
     def __init__(self) -> None:
-        if not os.getenv("ELEVENLABS_API_KEY") or not os.getenv("ELEVENLABS_VOICE_ID"):
+        if not segredos.obter(segredos.ELEVEN_CHAVE) or not segredos.obter(segredos.ELEVEN_VOZ):
             raise VozIndisponivel("defina ELEVENLABS_API_KEY e ELEVENLABS_VOICE_ID")
         try:
             os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
@@ -442,8 +444,8 @@ def status_elevenlabs() -> dict:
     Chaves: ok (bool), mensagem (str) e, quando a assinatura pôde ser lida,
     plano, usados, limite, restantes e renovacao (timestamp unix ou None).
     """
-    if not os.getenv("ELEVENLABS_API_KEY") or not os.getenv("ELEVENLABS_VOICE_ID"):
-        return {"ok": False, "mensagem": "não configurada (faltam ELEVENLABS_API_KEY/ELEVENLABS_VOICE_ID no .env)"}
+    if not segredos.obter(segredos.ELEVEN_CHAVE) or not segredos.obter(segredos.ELEVEN_VOZ):
+        return {"ok": False, "mensagem": "não configurada (faltam ELEVENLABS_API_KEY/ELEVENLABS_VOICE_ID no .env ou na sessão)"}
     try:
         dados = json.loads(_requisitar_eleven("/user/subscription", timeout=8))
         usados, limite = int(dados["character_count"]), int(dados["character_limit"])
@@ -468,7 +470,7 @@ def gerar_mp3(texto: str) -> bytes | None:
     limpo = limpar_para_fala(texto)
     if not limpo:
         return None
-    if os.getenv("ELEVENLABS_API_KEY") and os.getenv("ELEVENLABS_VOICE_ID"):
+    if segredos.obter(segredos.ELEVEN_CHAVE) and segredos.obter(segredos.ELEVEN_VOZ):
         try:
             return _audio_elevenlabs(limpo)[0].read_bytes()
         except VozIndisponivel:
@@ -609,7 +611,7 @@ class Voz:
 if __name__ == "__main__":  # teste rápido: python jarvis_voz.py
     voz = Voz()
     print(voz.status())
-    voz.falar("Olá! Eu sou a Jarvis, sua assistente pessoal aqui na Guaraves. O que gostaria de fazer hoje?")
+    voz.falar("Olá! Eu sou o Jarvis, seu assistente pessoal. O que gostaria de fazer hoje?")
     voz.falar("[excited] Consegui! Os números já estão aqui. [laughs] Eu sabia que ia dar certo.")
     voz.encerrar(esperar=120)
     print(voz.status())

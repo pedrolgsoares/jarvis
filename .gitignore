@@ -1,0 +1,5 @@
+.env
+.venv/
+cache_voz/
+__pycache__/
+*.pyc

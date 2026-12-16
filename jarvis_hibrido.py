@@ -6,7 +6,8 @@ Cadeia de respostas (para na primeira que resolver):
   3. DOCS      -> RAG: acha trechos nas suas anotações (pasta docs/, arquivos .txt e .md)
   4. WEB       -> notícias, cotações e "pesquise...": busca no DuckDuckGo e o modelo resume
   5. LLM LOCAL -> Ollama rodando na sua máquina (sem chave, sem internet)
-  6. LLM API   -> só se o local falhar E existir ANTHROPIC_API_KEY
+  6. LLM API   -> só se o local falhar E existir uma chave de IA na nuvem
+                  (Anthropic, OpenAI, Gemini, Groq, OpenRouter, DeepSeek, Mistral ou xAI)
   7. WEB (plano B) -> sem modelo nem anotações, lê o começo dos resultados da busca
   8. APRENDER  -> se nada acima estiver disponível, pede para você ensinar
   9. ELIZA     -> último recurso, para nunca ficar mudo
@@ -19,7 +20,7 @@ Depois de responder, o Jarvis fala a resposta em voz alta (jarvis_voz.py).
 Requisitos:
     pip install scikit-learn pyttsx3
     (opcional) Ollama instalado + um modelo:  ollama pull llama3.2
-    (opcional) $env:ANTHROPIC_API_KEY="sua-chave"     # PowerShell
+    (opcional) uma chave de IA no .env, ou digitada na interface / com /chave
 
 Coloque este arquivo na MESMA pasta de jarvis_classico.py, jarvis_tfidf.py e
 jarvis_eliza.py e jarvis_voz.py. Coloque suas anotações (.txt/.md) na pasta
@@ -28,8 +29,12 @@ jarvis_eliza.py e jarvis_voz.py. Coloque suas anotações (.txt/.md) na pasta
 Variáveis de ambiente (todas opcionais):
     OLLAMA_URL         (padrão http://localhost:11434)
     OLLAMA_MODEL       (padrão llama3.2)
-    ANTHROPIC_API_KEY  (sem ela, o fallback de API fica desligado)
-    ANTHROPIC_MODEL    (padrão claude-sonnet-5-5)
+    ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY,
+    DEEPSEEK_API_KEY, MISTRAL_API_KEY, XAI_API_KEY
+                       (qualquer uma liga o fallback de API; ver jarvis_provedores.py)
+    JARVIS_PROVEDOR    (auto = pela chave; ou anthropic, openai, gemini, groq...)
+    JARVIS_MODELO_API  (modelo da nuvem; vazio = escolhe um da lista do provedor)
+    ANTHROPIC_MODEL    (nome antigo, ainda aceito quando o provedor é a Anthropic)
     JARVIS_DOCS_NA_API (1 = permite enviar trechos dos seus docs para a API; padrão: NÃO)
     JARVIS_VOZ         (parte do nome da voz, ex.: "maria")
     JARVIS_VELOCIDADE  (palavras por minuto da fala; padrão 185)
@@ -57,6 +62,8 @@ from sklearn.metrics.pairwise import cosine_similarity
 from jarvis_classico import carregar, normalizar, salvar
 from jarvis_eliza import Eliza
 from jarvis_tfidf import STOPWORDS, Buscador
+import jarvis_provedores as provedores
+import jarvis_segredos as segredos
 import jarvis_web
 from jarvis_voz import Voz  # [VOZ] módulo de fala
 from jarvis_web import WebIndisponivel
@@ -68,8 +75,8 @@ load_dotenv()  # lê o .env antes de qualquer módulo consultar as variáveis
 PASTA_DOCS = Path(__file__).with_name("docs")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_MODELO = os.getenv("OLLAMA_MODEL", "llama3.2")
-API_URL = "https://api.anthropic.com/v1/messages"
-API_MODELO = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
+PROVEDOR = os.getenv("JARVIS_PROVEDOR", "auto").strip().lower()
+API_MODELO = os.getenv("JARVIS_MODELO_API", "").strip()
 DOCS_NA_API = os.getenv("JARVIS_DOCS_NA_API") == "1"
 
 LIMIAR_BASE = 0.5   # similaridade mínima para responder direto da base aprendida
@@ -79,7 +86,7 @@ MAX_MENSAGENS = 20  # histórico enviado ao modelo a cada chamada
 TAMANHO_TRECHO = 700
 
 SYSTEM_PROMPT = (
-    "Você é a Jarvis, assistente pessoal da Guaraves: inteligente, educada e objetiva. "
+    "Você é a Jarvis, assistente pessoal de Pedro Lucas: inteligente, educada e objetiva. "
     "Responda sempre em português do Brasil, de forma concisa. "
     "Suas respostas serão lidas em voz alta: use frases curtas e naturais, como numa conversa, "
     "sem listas, tabelas, emojis ou markdown. "
@@ -202,6 +209,36 @@ def post_json(url: str, corpo: dict, headers: dict | None = None, timeout: int =
         raise Indisponivel(str(erro)) from erro
 
 
+def get_json(url: str, headers: dict | None = None, timeout: float = 5) -> dict:
+    requisicao = urllib.request.Request(url, headers=headers or {})
+    try:
+        with urllib.request.urlopen(requisicao, timeout=timeout) as resposta:
+            return json.loads(resposta.read().decode("utf-8"))
+    except urllib.error.HTTPError as erro:
+        detalhe = erro.read().decode("utf-8", errors="replace")[:200]
+        raise Indisponivel(f"HTTP {erro.code}: {detalhe}") from erro
+    except (OSError, ValueError) as erro:
+        raise Indisponivel(str(erro)) from erro
+
+
+def modelos_ollama() -> list[str]:
+    """Modelos já baixados no Ollama (ollama pull ...). Lista vazia se o Ollama estiver fora."""
+    try:
+        dados = get_json(f"{OLLAMA_URL}/api/tags", timeout=2)
+        return sorted(m["name"] for m in dados.get("models", []) if m.get("name"))
+    except (Indisponivel, KeyError, TypeError):
+        return []
+
+
+def modelos_api(escolha: str = "auto") -> list[tuple[str, str]]:
+    """Modelos da nuvem que a SUA chave pode usar, direto da API do provedor.
+
+    Vem da própria API (GET /models), então modelos novos aparecem sem mudar o código.
+    Lista vazia sem chave ou sem internet.
+    """
+    return provedores.listar_modelos(*provedores.resolver(escolha))
+
+
 def ollama_ativo() -> bool:
     try:
         with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=2):
@@ -303,6 +340,10 @@ class Jarvis:
         self.eliza = Eliza()
         self.historico: list[dict] = []
         self.modo = "auto"  # auto = local e depois API | local | api
+        self.modelo_local = OLLAMA_MODELO  # dá para trocar em tempo de execução
+        self.provedor = PROVEDOR    # auto = detecta pela chave
+        self.modelo_api = API_MODELO  # vazio = escolhe um da lista do provedor
+        self._padroes: dict[str, str] = {}  # modelo padrão já descoberto, por provedor
         self.ultima: tuple[str, str, str] | None = None  # (pergunta, resposta, fonte)
         self.avisou_docs = False
 
@@ -333,7 +374,7 @@ class Jarvis:
     def llm_local(self, mensagens: list[dict]) -> str:
         resposta = post_json(
             f"{OLLAMA_URL}/api/chat",
-            {"model": OLLAMA_MODELO, "stream": False,
+            {"model": self.modelo_local, "stream": False,
              "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + mensagens},
         )
         try:
@@ -344,27 +385,41 @@ class Jarvis:
             raise Indisponivel("resposta vazia do Ollama")
         return texto
 
+    def nuvem(self) -> tuple[str | None, str | None, str | None]:
+        """(provedor, chave, modelo) que a etapa de API vai usar agora."""
+        pid, chave = provedores.resolver(self.provedor)
+        if not pid or not chave:
+            return pid, chave, None
+        if self.modelo_api:
+            return pid, chave, self.modelo_api
+        if pid == "anthropic" and os.getenv("ANTHROPIC_MODEL"):  # compatível com o .env antigo
+            return pid, chave, os.getenv("ANTHROPIC_MODEL")
+        if pid not in self._padroes:
+            padrao = provedores.modelo_padrao(pid, provedores.listar_modelos(pid, chave))
+            if padrao:
+                self._padroes[pid] = padrao
+        return pid, chave, self._padroes.get(pid)
+
     def llm_api(self, mensagens: list[dict]) -> str:
-        chave = os.getenv("ANTHROPIC_API_KEY")
+        pid, chave, modelo = self.nuvem()
         if not chave:
-            raise Indisponivel("ANTHROPIC_API_KEY não definida")
-        resposta = post_json(
-            API_URL,
-            {"model": API_MODELO, "max_tokens": 1024, "system": SYSTEM_PROMPT, "messages": mensagens},
-            headers={"x-api-key": chave, "anthropic-version": "2023-06-01"},
-        )
+            raise Indisponivel("nenhuma chave de IA (no .env, na interface ou com /chave)")
+        if not pid:
+            raise Indisponivel("não reconheci o provedor pela chave: escolha na lista (ou /provedor NOME)")
+        if not modelo:
+            raise Indisponivel(f"não consegui listar os modelos de {provedores.PROVEDORES[pid]['nome']}: "
+                               "escolha um (ou /modelo api NOME)")
         try:
-            texto = "".join(b["text"] for b in resposta["content"] if b.get("type") == "text").strip()
-        except (KeyError, TypeError) as erro:
-            raise Indisponivel(f"resposta inesperada da API: {str(resposta)[:100]}") from erro
-        if not texto:
-            raise Indisponivel("resposta vazia da API")
-        return texto
+            return provedores.conversar(pid, chave, modelo, SYSTEM_PROMPT, mensagens)
+        except provedores.ErroProvedor as erro:
+            raise Indisponivel(str(erro)) from erro
 
     def perguntar_llm(self, pergunta: str, trechos: list[tuple[str, str, float]],
                       contexto_web: str = "") -> tuple[str, str]:
         funcoes = {"local": self.llm_local, "api": self.llm_api}
-        nomes = {"local": f"ao Ollama ({OLLAMA_MODELO})", "api": f"à API ({API_MODELO})"}
+        pid, _, modelo = self.nuvem() if self.modo != "local" else (None, None, None)
+        nuvem = f"{provedores.PROVEDORES[pid]['nome']}, {modelo}" if pid else "nuvem"
+        nomes = {"local": f"ao Ollama ({self.modelo_local})", "api": f"à API ({nuvem})"}
         ordem = {"auto": ["local", "api"], "local": ["local"], "api": ["api"]}[self.modo]
         falhas: list[str] = []
 
@@ -478,13 +533,20 @@ class Jarvis:
         self.registrar(entrada, resposta, "eliza")
         return resposta, "eliza"
 
+    def _status_nuvem(self) -> str:
+        pid, chave = provedores.resolver(self.provedor)
+        if not chave:
+            return "API: sem chave"
+        nome = provedores.PROVEDORES[pid]["nome"] if pid else "provedor não reconhecido"
+        return f"API: {nome}, modelo {self.modelo_api or 'automático'}"
+
     def status(self) -> str:
         return (
             f"modo: {self.modo}\n"
             f"base aprendida: {len(self.base)} frases\n"
             f"documentos: {len(self.docs.trechos)} trechos em {PASTA_DOCS.name}/\n"
-            f"Ollama ({OLLAMA_URL}, modelo {OLLAMA_MODELO}): {'ativo' if ollama_ativo() else 'inativo'}\n"
-            f"API ({API_MODELO}): {'chave definida' if os.getenv('ANTHROPIC_API_KEY') else 'sem chave'}"
+            f"Ollama ({OLLAMA_URL}, modelo {self.modelo_local}): {'ativo' if ollama_ativo() else 'inativo'}\n"
+            f"{self._status_nuvem()}"
             f"{' | docs liberados para a API' if DOCS_NA_API else ' | docs NÃO enviados à API'}"
         )
 
@@ -492,6 +554,11 @@ class Jarvis:
 AJUDA = """Comandos:
   /status      mostra o que está disponível agora (Ollama, API, base, docs, voz)
   /modo X      X = auto (local e depois API) | local | api
+  /modelos     lista os modelos do Ollama e os da nuvem disponíveis para a sua chave
+  /modelo local NOME | /modelo api NOME   troca o modelo na hora
+  /provedor X  X = auto (pela chave) | anthropic | openai | gemini | groq | openrouter | deepseek | mistral | xai
+  /chave ia|elevenlabs   digita uma chave sem mostrar na tela; fica só na memória
+  /esquecer    apaga da memória as chaves digitadas com /chave
   /voz on|off  liga ou desliga a fala (sem argumento: mostra o estado)
   /calar       para de falar as respostas que estavam na fila
   /guardar     salva a última resposta do modelo/docs na base aprendida
@@ -544,6 +611,55 @@ def main() -> None:
                 print(f"Jarvis: modo {jarvis.modo}.")
             else:
                 print("Jarvis: use /modo auto, /modo local ou /modo api.")
+            continue
+        if comando == "/modelos":
+            with spinner:
+                spinner.etapa("listando modelos")
+                locais, remotos = modelos_ollama(), modelos_api(jarvis.provedor)
+            print("Ollama: " + (", ".join(locais) or "nenhum (Ollama fora do ar ou sem modelos)"))
+            print("API:    " + (", ".join(i for i, _ in remotos) or "nenhum (sem chave ou sem internet)"))
+            print(f"Em uso: local={jarvis.modelo_local} | {jarvis._status_nuvem()}")
+            continue
+        if comando == "/modelo":
+            qual, _, nome = entrada.partition(" ")[2].strip().partition(" ")  # sem lower() no nome do modelo
+            qual = qual.lower()
+            if qual in ("local", "api") and nome.strip():
+                setattr(jarvis, f"modelo_{qual}", nome.strip())
+                print(f"Jarvis: modelo {qual} agora é {nome.strip()}.")
+            else:
+                print("Jarvis: use /modelo local NOME ou /modelo api NOME (veja /modelos).")
+            continue
+        if comando == "/chave":
+            import getpass  # não ecoa o que você digita
+            alvo = argumento.strip()
+            if alvo in ("ia", "api", "anthropic", "openai"):  # qualquer provedor: detecta pela chave
+                segredos.definir(segredos.IA_CHAVE, getpass.getpass("Chave da IA (não aparece): "))
+                jarvis.modelo_api = ""
+                pid = provedores.detectar(segredos.obter(segredos.IA_CHAVE))
+                print(f"Jarvis: provedor {'detectado: ' + provedores.PROVEDORES[pid]['nome'] if pid else 'não reconhecido; use /provedor NOME'}.")
+            elif alvo == "elevenlabs":
+                segredos.definir(segredos.ELEVEN_CHAVE, getpass.getpass("Chave da ElevenLabs (não aparece): "))
+                segredos.definir(segredos.ELEVEN_VOZ, input("ID da voz da ElevenLabs: "))
+                voz.calar()
+                voz.encerrar(esperar=2)
+                voz = Voz()  # os motores de voz são montados na partida: recria com a chave nova
+                print(voz.status())
+            else:
+                print("Jarvis: use /chave ia ou /chave elevenlabs.")
+                continue
+            print("Jarvis: chave guardada só na memória. Some quando você fechar o programa.")
+            continue
+        if comando == "/provedor":
+            alvo = argumento.strip()
+            if alvo == "auto" or alvo in provedores.PROVEDORES:
+                jarvis.provedor, jarvis.modelo_api = alvo, ""
+                print(f"Jarvis: {jarvis._status_nuvem()}")
+            else:
+                print("Jarvis: use /provedor auto ou um de: " + ", ".join(provedores.PROVEDORES))
+            continue
+        if comando == "/esquecer":
+            segredos.esquecer()
+            print("Jarvis: chaves digitadas apagadas da memória (as do .env continuam).")
             continue
         if comando == "/voz":  # [VOZ]
             if argumento.strip() in ("on", "off"):

@@ -13,7 +13,7 @@ pergunta
   3. DOCS      trechos das suas anotações (pasta docs/, .txt e .md) viram contexto
   4. WEB       notícias, cotações, "pesquise..." -> DuckDuckGo, e o modelo resume
   5. LLM LOCAL Ollama na sua máquina (sem chave, sem internet)
-  6. LLM API   Claude, só se o local falhar E existir ANTHROPIC_API_KEY
+  6. LLM API   IA na nuvem (Claude, GPT, Gemini, Groq...), só se o local falhar E houver chave
   7. WEB       plano B: sem modelo, lê o começo dos resultados da busca
   8. APRENDER  pede para você ensinar (só no terminal)
   9. ELIZA     último recurso, para nunca ficar mudo
@@ -31,17 +31,40 @@ A fala segue outra cadeia: **ElevenLabs → Edge (neural, grátis) → voz do Wi
 | `jarvis_hibrido.py` | O Jarvis completo: a cadeia acima, no terminal. |
 | `jarvis_web.py` | Clima (Open-Meteo) e busca (DuckDuckGo). |
 | `jarvis_voz.py` | Texto para fala, com motores trocáveis e fallback. |
+| `jarvis_provedores.py` | IA na nuvem: Anthropic, OpenAI, Gemini, Groq, OpenRouter, DeepSeek, Mistral e xAI. |
+| `jarvis_segredos.py` | Chaves de API só na memória (sessão, terminal ou `.env`, nessa ordem). |
 | `jarvis_app.py` | Interface Streamlit (chat + HUD + status da ElevenLabs). |
 | `jarvis_hud.html` | HUD animado, que reage ao volume real da voz. |
 | `jarvis_rede.html` | HUD antigo (grafo de camadas), mantido de reserva. |
 | `docs/` | Suas anotações (`.txt` e `.md`), base do RAG. |
 | `conhecimento.json` | O que você ensinou ao Jarvis. |
 | `cache_voz/` | MP3s já gerados pela ElevenLabs (não paga duas vezes pela mesma frase). |
-| `.env` | Chaves e configurações (**não vá para o git**). |
+| `.env` | Chaves e configurações (**não vá para o git**). Modelo em `.env.example`. |
+| `.streamlit/config.toml` | Tema do HUD e servidor restrito a `localhost`. |
 
 ## 1. Instalação
 
-Requer Python 3.10 ou superior (testado com 3.13) no Windows.
+Requer Python 3.10 ou superior (testado com 3.13). Funciona no **Linux** e no **Windows**.
+
+### Linux (Ubuntu, Debian, Mint, Pop!_OS…)
+
+```bash
+# pacotes do sistema: venv do Python e o eSpeak NG (voz offline do pyttsx3)
+sudo apt update
+sudo apt install python3 python3-venv python3-pip espeak-ng
+
+# ambiente virtual e dependências
+cd ~/Documentos/Projeto/Bots/jarvis
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Em outras distros, troque o `apt` pelo gerenciador delas (Fedora: `sudo dnf install python3 espeak-ng`; Arch: `sudo pacman -S python espeak-ng`). O `espeak-ng` é opcional: sem ele, só a voz offline fica fora, e o Jarvis fala pela ElevenLabs ou pelo Edge.
+
+Toda vez que abrir um terminal novo, ative o ambiente antes de rodar: `source .venv/bin/activate`.
+
+### Windows
 
 ```powershell
 python -m venv .venv
@@ -50,21 +73,27 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
+Depois, crie o seu `.env` a partir do modelo (no Linux, `cp .env.example .env`; no Windows, `copy .env.example .env`). Todas as chaves são opcionais, e você pode deixá-las vazias e digitá-las na interface (seção 4.1).
+
 O `requirements.txt` lista só o que o Jarvis usa, com as versões testadas. O arquivo `requirements-ambiente-antigo.txt` é a lista completa do ambiente de antes (inclui PyTorch, Coqui TTS e outros pacotes de experimentos); pode apagá-lo quando quiser.
 
 ## 2. LLM local com Ollama
 
 O Ollama roda o modelo no seu PC: sem chave, sem custo e sem enviar nada para fora.
 
-1. Instale o Ollama em <https://ollama.com/download>.
+1. Instale o Ollama:
+   - **Linux:** `curl -fsSL https://ollama.com/install.sh | sh` (instala e cria o serviço `ollama` no systemd).
+   - **Windows:** baixe em <https://ollama.com/download>.
 2. Baixe um modelo (o padrão do projeto é o `llama3.2`, com cerca de 2 GB):
 
-   ```powershell
+   ```bash
    ollama pull llama3.2
    ollama list          # confirma que o modelo apareceu
    ```
 
-3. O Ollama sobe um servidor em `http://localhost:11434`. Se ele não estiver rodando, abra o app do Ollama ou use `ollama serve`.
+3. O Ollama sobe um servidor em `http://localhost:11434`. Se ele não estiver rodando:
+   - **Linux:** `sudo systemctl start ollama` (ou `ollama serve` num terminal à parte). Para conferir: `systemctl status ollama`.
+   - **Windows:** abra o app do Ollama ou use `ollama serve`.
 4. Para usar outro modelo ou outro endereço, defina no `.env`:
 
    ```
@@ -79,18 +108,47 @@ Teste rápido: `ollama run llama3.2 "Diga olá em português"`.
 Coloque arquivos `.txt` ou `.md` na pasta `docs/`. O Jarvis os divide em trechos, indexa com TF-IDF e entrega os mais relevantes ao modelo como contexto.
 
 - Para reindexar depois de mudar os arquivos: `/recarregar` no terminal, ou o botão **Reindexar anotações** no Streamlit.
-- **Privacidade:** os trechos das suas anotações **não** são enviados à API da Anthropic. Para permitir, use `JARVIS_DOCS_NA_API=1`. Com o Ollama, eles ficam no seu PC.
+- **Privacidade:** os trechos das suas anotações **não** são enviados à IA na nuvem. Para permitir, use `JARVIS_DOCS_NA_API=1`. Com o Ollama, eles ficam no seu PC.
 
-## 4. API da Anthropic (opcional)
+## 4. IA na nuvem (opcional)
 
-É o plano B quando o Ollama está fora do ar. No `.env`:
+É o plano B quando o Ollama está fora do ar, ou o cérebro principal no modo `api`. Serve a chave de qualquer um destes provedores:
 
-```
-ANTHROPIC_API_KEY=sua-chave
-ANTHROPIC_MODEL=claude-sonnet-5-5
-```
+| Provedor | Começo da chave | Onde conseguir | Variável no `.env` |
+|---|---|---|---|
+| Anthropic (Claude) | `sk-ant-` | console.anthropic.com | `ANTHROPIC_API_KEY` |
+| OpenAI (ChatGPT) | `sk-proj-` / `sk-` | platform.openai.com | `OPENAI_API_KEY` |
+| Google Gemini | `AIza` | aistudio.google.com | `GEMINI_API_KEY` |
+| Groq | `gsk_` | console.groq.com | `GROQ_API_KEY` |
+| OpenRouter | `sk-or-` | openrouter.ai | `OPENROUTER_API_KEY` |
+| DeepSeek | `sk-` (igual à OpenAI) | platform.deepseek.com | `DEEPSEEK_API_KEY` |
+| Mistral | sem prefixo | console.mistral.ai | `MISTRAL_API_KEY` |
+| xAI (Grok) | `xai-` | console.x.ai | `XAI_API_KEY` |
 
-Sem a chave, essa etapa simplesmente fica desligada.
+**Provedor automático ou escolhido.** Em **Provedor da IA na nuvem** (barra lateral), ou com `JARVIS_PROVEDOR` no `.env`, o padrão é **Automático**: o Jarvis reconhece o provedor pelo começo da chave. DeepSeek e Mistral não dá para reconhecer assim, então escolha na lista. Se a chave não for reconhecida, a interface avisa.
+
+Sem nenhuma chave, essa etapa simplesmente fica desligada.
+
+### 4.1 Chaves só durante a sessão (sem gravar nada)
+
+Útil em um PC que não é o seu ou quando a chave está em outra máquina. Em vez de escrever no `.env`:
+
+- **Interface:** barra lateral > **Credenciais da sessão**. Cole a chave da IA (de qualquer provedor) e/ou a da ElevenLabs e o ID da voz, e clique em **Carregar na sessão**.
+- **Terminal:** `/chave ia` ou `/chave elevenlabs`. A digitação não aparece na tela e o provedor é detectado na hora.
+
+Como funciona:
+- A chave fica só na memória: na interface, dentro da sessão daquela aba (`st.session_state`); no terminal, dentro do processo. Nada vai para disco, log ou `os.environ`.
+- Ela some ao fechar a aba (ou o terminal), ao reiniciar o servidor, ou na hora, com **Esquecer chaves da sessão** (`/esquecer` no terminal).
+- Tem prioridade sobre o `.env`. A barra lateral mostra de onde vem cada chave em uso (`sessão`, `memória`, `.env` ou `ausente`), com o valor mascarado (`sk-a…1234`).
+- O servidor só aceita conexões desta máquina (`address = "localhost"` em `.streamlit/config.toml`), para ninguém na rede usar a chave carregada. Para liberar o acesso pela rede, mude essa linha, mas lembre que, sem HTTPS, a chave trafega aberta.
+
+### 4.2 Escolher o modelo
+
+O modelo não fica fixo no código. O `.env` define só o inicial (`OLLAMA_MODEL`, `JARVIS_MODELO_API`); vazio, o Jarvis escolhe um modelo razoável da lista do provedor.
+
+- **Interface:** barra lateral > **Modelos**. A lista do Ollama mostra os modelos já baixados (`ollama pull NOME` para baixar outros). A lista da nuvem vem da própria API do provedor (`GET /models`), conforme a sua chave, então modelos novos aparecem sem mudar o código. Modelos que não conversam (voz, imagem, embeddings) ficam fora. Cada provedor lembra o modelo escolhido. Sem Ollama ou sem chave, o campo vira texto livre. O botão **Atualizar listas** busca de novo.
+- **Terminal:** `/modelos` lista os dois; `/modelo local qwen3:8b` ou `/modelo api NOME` troca na hora; `/provedor groq` (ou `auto`) escolhe o provedor.
+- O HUD mostra o modelo em uso no painel **SISTEMA**.
 
 ## 5. Web: clima e busca
 
@@ -117,7 +175,7 @@ O Jarvis fala as respostas numa thread própria, com três motores em cadeia:
 |---|---|---|---|
 | **ElevenLabs** | a mais humana, entende tags como `[laughs]` | gasta créditos | chave e ID da voz |
 | **Edge** (`pt-BR-AntonioNeural`) | boa, neural | grátis | internet |
-| **Sistema** (pyttsx3) | robótica | grátis | nada (offline) |
+| **Sistema** (pyttsx3) | robótica | grátis | nada (offline); no Linux, o pacote `espeak-ng` |
 
 Por padrão a ordem é essa. Para forçar um motor: `JARVIS_MOTOR_VOZ=elevenlabs`, `edge` ou `sistema`.
 
@@ -136,9 +194,9 @@ Por padrão a ordem é essa. Para forçar um motor: `JARVIS_MOTOR_VOZ=elevenlabs
    ELEVENLABS_VOICE_ID=id-da-voz
    ```
 
-5. Teste:
+5. Teste (com o ambiente ativado):
 
-   ```powershell
+   ```bash
    python jarvis_voz.py
    ```
 
@@ -163,7 +221,7 @@ Não precisam de chave. Ajustes opcionais:
 JARVIS_VOZ_EDGE=pt-BR-AntonioNeural     # feminina: pt-BR-FranciscaNeural
 JARVIS_RITMO_EDGE=-5%
 JARVIS_TOM_EDGE=+0Hz
-JARVIS_VOZ=maria                        # parte do nome da voz do Windows
+JARVIS_VOZ=maria                        # parte do nome da voz do sistema (Linux: pt-br, do eSpeak)
 JARVIS_VELOCIDADE=185                   # palavras por minuto (voz do sistema)
 ```
 
@@ -179,23 +237,34 @@ O texto passa por uma limpeza antes de ser falado (markdown, listas, códigos co
 
 ## 7. Como rodar
 
+Antes de tudo, ative o ambiente virtual no terminal:
+
+```bash
+source .venv/bin/activate        # Linux
+.venv\Scripts\Activate.ps1        # Windows (PowerShell)
+```
+
+Os comandos abaixo são iguais nos dois sistemas.
+
 ### Terminal
 
-```powershell
+```bash
 python jarvis_hibrido.py
 ```
 
-Comandos: `/ajuda`, `/status`, `/modo auto|local|api`, `/voz on|off`, `/calar`, `/guardar`, `/recarregar`, `/limpar`, `/sair`.
+Comandos: `/ajuda`, `/status`, `/modo auto|local|api`, `/modelos`, `/modelo local|api NOME`, `/provedor X`, `/chave ia|elevenlabs`, `/esquecer`, `/voz on|off`, `/calar`, `/guardar`, `/recarregar`, `/limpar`, `/sair`.
 
 `/guardar` salva a última resposta do modelo na base: da próxima vez o Jarvis responde direto, sem chamar o modelo.
 
 ### Interface gráfica (Streamlit)
 
-```powershell
+```bash
 python -m streamlit run jarvis_app.py
 ```
 
-Abre em `http://localhost:8501`. Tem o chat, o HUD animado (muda de cor e de ritmo ao ouvir, pensar e falar, e o espectro segue o volume real da voz), a escolha do cérebro e o painel da ElevenLabs.
+Abre em `http://localhost:8501`. Tem o chat, o HUD estilo J.A.R.V.I.S. (reator arc com anéis girando, radar, espectro e osciloscópio que seguem o volume real da voz, painéis com o cérebro, a fonte da resposta, os documentos e os créditos da voz), a escolha do cérebro e o painel da ElevenLabs. O tema escuro fica em `.streamlit/config.toml`.
+
+**Inicialização:** na primeira abertura da aba aparece **▶ INICIAR SISTEMAS**. O clique é necessário porque o navegador bloqueia som até o usuário interagir com a página. Depois do clique, o reator acende, um log mostra a checagem com dados reais (base, docs, cérebro e modelo, voz), com um bipe por linha, os painéis aparecem e o Jarvis fala uma saudação conforme a hora. São só três frases possíveis, então na ElevenLabs cada uma é cobrada uma única vez (cache). Os sons são sintetizados no navegador, sem arquivos de áudio. Na barra lateral: **Sons da interface** liga e desliga os bipes, e **Reiniciar sistemas** repete a sequência.
 
 O painel **ElevenLabs** na barra lateral mostra o status da API e quantos créditos restam. Para os créditos aparecerem, a chave precisa da permissão `user_read` (passo 2 da seção 6.1).
 
@@ -212,12 +281,17 @@ O painel **ElevenLabs** na barra lateral mostra o status da API e quantos crédi
 | `ollama: inativo` no `/status` | Servidor do Ollama parado | Abra o app do Ollama ou rode `ollama serve` |
 | "diga a cidade" no clima | Pergunta sem cidade e sem `JARVIS_CIDADE` | Cite a cidade ou defina a variável |
 | `ConnectionResetError WinError 10054` no terminal do Streamlit | Ruído do asyncio no Windows ao fechar a aba | Pode ignorar |
+| `streamlit: command not found` ou `No module named ...` (Linux) | Ambiente virtual não ativado | `source .venv/bin/activate` |
+| `ensurepip is not available` ao criar o `.venv` (Linux) | Falta o pacote do venv | `sudo apt install python3-venv` |
+| Voz do sistema falha com erro de `eSpeak` (Linux) | Falta o eSpeak NG | `sudo apt install espeak-ng` |
+| Sem som nenhum (Linux) | Sem saída de áudio padrão para o pygame | Confira a saída no PipeWire/PulseAudio (`pactl info`) |
+| `ollama: inativo` no Linux | Serviço parado | `sudo systemctl start ollama` |
 
 ## 9. Segurança
 
 - O `.env` guarda chaves: **não o publique** nem o versione. Se uma chave vazar, revogue e gere outra.
-- Dados que saem do seu PC: o texto falado vai à ElevenLabs e ao Edge; a cidade vai à Open-Meteo; buscas vão ao DuckDuckGo; perguntas vão à Anthropic apenas se o Ollama falhar e houver chave.
-- As suas anotações em `docs/` só vão à API da Anthropic se você definir `JARVIS_DOCS_NA_API=1`.
+- Dados que saem do seu PC: o texto falado vai à ElevenLabs e ao Edge; a cidade vai à Open-Meteo; buscas vão ao DuckDuckGo; perguntas vão ao provedor de IA na nuvem apenas se o Ollama falhar (ou no modo `api`) e houver chave.
+- As suas anotações em `docs/` só vão à IA na nuvem se você definir `JARVIS_DOCS_NA_API=1`.
 
 ## 10. O que já foi feito
 
@@ -227,7 +301,7 @@ O painel **ElevenLabs** na barra lateral mostra o status da API e quantos crédi
 - [x] Versão por regras e regex, estilo ELIZA (`jarvis_eliza.py`)
 - [x] Cadeia híbrida com fallback automático entre as fontes (`jarvis_hibrido.py`)
 - [x] LLM local com Ollama (`llama3.2`)
-- [x] Fallback para a API da Anthropic, só quando há chave
+- [x] Fallback para a IA na nuvem, só quando há chave
 - [x] RAG sobre as anotações em `docs/`, sem enviar os trechos à API por padrão
 - [x] Memória de conversa (últimas 20 mensagens) e `/guardar` para transformar respostas em conhecimento
 
@@ -246,7 +320,13 @@ O painel **ElevenLabs** na barra lateral mostra o status da API e quantos crédi
 
 **Interface**
 - [x] Streamlit com chat, escolha do cérebro e botões de apoio
-- [x] HUD animado (`jarvis_hud.html`): orbe, anel orbital e rede neural, que reage ao volume real da voz
+- [x] HUD animado (`jarvis_hud.html`): reator arc, anéis, radar, espectro e osciloscópio que reagem ao volume real da voz, com painéis de telemetria
+- [x] Tema de HUD no Streamlit (CSS + `.streamlit/config.toml`): chat em painéis, botões angulares, fontes Orbitron e Share Tech Mono
+- [x] Instruções para Linux
+- [x] Sequência de inicialização com sons sintetizados (Web Audio) e saudação falada
+- [x] IA na nuvem de 8 provedores (Anthropic e compatíveis com a API da OpenAI), com detecção pela chave (`jarvis_provedores.py`)
+- [x] Chaves de API só na sessão, sem gravar em disco (`jarvis_segredos.py`)
+- [x] Escolha do modelo (Ollama e API) pela interface e pelo terminal, com listas vindas do Ollama e da API
 - [x] Painel da ElevenLabs na barra lateral, com status da API e créditos
 - [x] Migração do `components.html` (descontinuado) para `st.iframe`
 - [x] `requirements.txt` enxuto, só com o que o Jarvis usa e versões fixas
@@ -277,7 +357,6 @@ O painel **ElevenLabs** na barra lateral mostra o status da API e quantos crédi
 - [ ] RAG com embeddings (por exemplo `nomic-embed-text` no Ollama) no lugar do TF-IDF, que só compara palavras iguais
 - [ ] Ferramentas (hora, data, calculadora, arquivos locais) escolhidas pelo modelo
 - [ ] Indicar a fonte e o link nas respostas vindas da web
-- [ ] Escolher o modelo do Ollama pela interface
 
 **Interface**
 - [ ] Mostrar na tela o motor de voz em uso e o último erro da voz (hoje só aparece no terminal ou no `python jarvis_voz.py`)

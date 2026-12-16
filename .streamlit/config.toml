@@ -1,0 +1,15 @@
+[theme]
+base = "dark"
+primaryColor = "#00d8ff"
+backgroundColor = "#02070a"
+secondaryBackgroundColor = "#061820"
+textColor = "#bfefff"
+font = "monospace"
+
+[server]
+# Só esta máquina acessa (http://localhost:8501). Sem isso, o Streamlit abre para a rede
+# e qualquer um nela poderia usar as chaves carregadas na sessão.
+address = "localhost"
+
+[browser]
+gatherUsageStats = false

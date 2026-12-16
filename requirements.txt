@@ -17,4 +17,4 @@ ddgs==9.16.0
 edge-tts==7.3.1
 pygame-ce==2.5.8      # toca os MP3 (também usado pela ElevenLabs)
 pyttsx3==2.99         # voz do Windows (offline)
-comtypes==1.4.17      # SAPI5 do Windows, usado pelo pyttsx3
+comtypes==1.4.17; sys_platform == "win32"   # SAPI5 do Windows, usado pelo pyttsx3

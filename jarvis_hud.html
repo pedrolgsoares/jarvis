@@ -2,106 +2,296 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
 <style>
   :root {
-    --fundo: #070b0d;
-    --grade: rgba(0, 200, 240, .055);
-    --texto: #9fb4bd;
-    --ciano: #12c8f2;
-    --ok: #2fd6a0;
+    --c: 0, 216, 255;               /* cor do estado (o JS atualiza a cada quadro) */
+    --fundo: #02070a;
+    --fonte-titulo: "Orbitron", "Cascadia Mono", Consolas, monospace;
+    --fonte-dados: "Share Tech Mono", "Cascadia Mono", Consolas, monospace;
   }
-  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
-    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
-  #palco { position: relative; height: 100%; border-radius: 16px; overflow: hidden;
-    background-color: var(--fundo);
-    background-image:
-      linear-gradient(var(--grade) 1px, transparent 1px),
-      linear-gradient(90deg, var(--grade) 1px, transparent 1px);
-    background-size: 28px 28px; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  #palco { position: relative; height: 100%; overflow: hidden; color: rgba(var(--c), .85);
+    font-family: var(--fonte-dados); background: var(--fundo);
+    clip-path: polygon(22px 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%, 0 22px); }
+  /* grade hexagonal + vinheta + linhas de varredura */
+  #palco::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .5;
+    background:
+      radial-gradient(ellipse at center, transparent 30%, var(--fundo) 85%),
+      repeating-linear-gradient(0deg, rgba(var(--c), .045) 0 1px, transparent 1px 32px),
+      repeating-linear-gradient(90deg, rgba(var(--c), .045) 0 1px, transparent 1px 32px); }
+  #palco::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .28) 0 1px, transparent 1px 3px);
+    mix-blend-mode: multiply; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  #titulo { position: absolute; left: 18px; top: 14px; margin: 0;
-    font: 600 15px/1 "Cascadia Mono", Consolas, monospace; letter-spacing: .32em; color: var(--ciano); }
-  #online { position: absolute; right: 18px; top: 14px; margin: 0; display: flex; align-items: center; gap: 7px;
-    font-size: 12px; color: var(--texto); }
-  #online i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
-  #estado { position: absolute; left: 0; right: 0; margin: 0; text-align: center;
-    font-size: 13px; color: var(--texto); letter-spacing: .04em; }
-  #ouvir { position: absolute; right: 18px; bottom: 16px; display: none;
-    padding: 9px 18px; border: 0; border-radius: 999px; background: var(--ciano); color: #03181f;
-    font: 600 13px "Segoe UI", system-ui, sans-serif; cursor: pointer;
-    box-shadow: 0 0 18px rgba(18, 200, 242, .45); }
-  #ouvir:hover { filter: brightness(1.12); }
+
+  /* moldura com cantoneiras */
+  .canto { position: absolute; width: 34px; height: 34px; border: 2px solid rgba(var(--c), .8);
+    filter: drop-shadow(0 0 4px rgba(var(--c), .8)); pointer-events: none; }
+  .canto.a { top: 8px; left: 30px; border-right: 0; border-bottom: 0; }
+  .canto.b { top: 8px; right: 8px; border-left: 0; border-bottom: 0; }
+  .canto.c { bottom: 8px; left: 8px; border-right: 0; border-top: 0; }
+  .canto.d { bottom: 8px; right: 30px; border-left: 0; border-top: 0; }
+
+  #topo { position: absolute; top: 16px; left: 46px; right: 26px; display: flex; justify-content: space-between; }
+  h1 { margin: 0; font: 900 20px/1 var(--fonte-titulo); letter-spacing: .38em; color: rgb(var(--c));
+    text-shadow: 0 0 6px rgba(var(--c), .9), 0 0 18px rgba(var(--c), .5); }
+  #topo small { display: block; margin-top: 6px; font-size: 10px; letter-spacing: .28em; opacity: .6; }
+  #relogio { text-align: right; }
+  #hora { font: 700 20px/1 var(--fonte-titulo); letter-spacing: .12em; color: rgb(var(--c));
+    text-shadow: 0 0 10px rgba(var(--c), .7); }
+
+  .painel { position: absolute; top: 74px; width: 210px; padding: 10px 12px 12px;
+    background: linear-gradient(180deg, rgba(var(--c), .07), rgba(var(--c), .015));
+    border: 1px solid rgba(var(--c), .25); border-top: 2px solid rgba(var(--c), .75);
+    clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px)); }
+  #esq { left: 22px; }
+  #dir { right: 22px; }
+  h2 { margin: 0 0 8px; font: 700 10px/1 var(--fonte-titulo); letter-spacing: .3em; color: rgb(var(--c)); }
+  h2::before { content: "◢ "; }
+  h2 + * { margin-bottom: 14px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; margin: 0; font-size: 12px; }
+  dt { opacity: .55; letter-spacing: .12em; }
+  dd { margin: 0; text-align: right; color: #e6fbff; text-shadow: 0 0 6px rgba(var(--c), .6);
+    text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #fluxo { margin: 0; height: 108px; overflow: hidden; font-size: 10.5px; line-height: 1.32; opacity: .75;
+    -webkit-mask-image: linear-gradient(180deg, transparent, #000 35%); mask-image: linear-gradient(180deg, transparent, #000 35%); }
+  .barra { height: 6px; margin: 6px 0 4px; background: rgba(var(--c), .12); position: relative; }
+  .barra i { position: absolute; inset: 0 auto 0 0; background: rgb(var(--c)); box-shadow: 0 0 8px rgba(var(--c), .9); }
+  .legenda { font-size: 11px; opacity: .65; display: flex; justify-content: space-between; }
+  #medidor { display: flex; gap: 3px; height: 34px; align-items: flex-end; }
+  #medidor i { flex: 1; background: rgba(var(--c), .13); transition: background .08s; }
+  #medidor i.on { background: rgb(var(--c)); box-shadow: 0 0 6px rgba(var(--c), .9); }
+  #estadoGrande { font: 900 17px/1.1 var(--fonte-titulo); letter-spacing: .2em; color: rgb(var(--c));
+    text-shadow: 0 0 10px rgba(var(--c), .8); }
+  #estadoGrande.piscar { animation: piscar 1s steps(2) infinite; }
+  @keyframes piscar { 50% { opacity: .35; } }
+
+  #estado { position: absolute; left: 0; right: 0; bottom: 64px; margin: 0; text-align: center;
+    font: 700 11px/1 var(--fonte-titulo); letter-spacing: .5em; color: rgb(var(--c));
+    text-shadow: 0 0 8px rgba(var(--c), .8); }
+  #ouvir { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); display: none;
+    padding: 9px 22px; border: 1px solid rgb(var(--c)); background: rgba(var(--c), .12); color: rgb(var(--c));
+    font: 700 11px var(--fonte-titulo); letter-spacing: .25em; cursor: pointer;
+    clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+    text-shadow: 0 0 6px rgba(var(--c), .9); animation: piscar 1.2s steps(2) infinite; }
+  #ouvir:hover { background: rgba(var(--c), .3); animation: none; }
   #ouvir:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+
+  /* sequência de inicialização */
+  .painel, #topo, #estado { transition: opacity .9s; }
+  #palco.booting .painel, #palco.booting #topo, #palco.booting #estado { opacity: 0; }
+  #boot { position: absolute; inset: 0; display: none; z-index: 5; }
+  #palco.booting #boot { display: block; }
+  #bootCapa { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 16px; transition: opacity .6s;
+    background: radial-gradient(circle at center, rgba(2, 7, 10, .45), rgba(2, 7, 10, .97) 70%); }
+  #bootCapa h3 { margin: 0; font: 900 30px/1 var(--fonte-titulo); letter-spacing: .5em; color: rgb(var(--c));
+    text-shadow: 0 0 8px rgba(var(--c), .9), 0 0 26px rgba(var(--c), .5); }
+  #bootCapa p { margin: 0; font-size: 11px; letter-spacing: .32em; opacity: .6; }
+  #iniciar { margin-top: 10px; padding: 12px 30px; border: 1px solid rgb(var(--c)); background: rgba(var(--c), .12);
+    color: rgb(var(--c)); font: 700 12px var(--fonte-titulo); letter-spacing: .3em; cursor: pointer;
+    clip-path: polygon(12px 0, 100% 0, calc(100% - 12px) 100%, 0 100%);
+    text-shadow: 0 0 6px rgba(var(--c), .9); animation: piscar 1.4s steps(2) infinite; }
+  #iniciar:hover { background: rgba(var(--c), .3); animation: none; }
+  #iniciar:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+  #bootLog { position: absolute; left: 46px; bottom: 26px; margin: 0; font-size: 12px; line-height: 1.55;
+    white-space: pre; color: rgba(var(--c), .95); text-shadow: 0 0 6px rgba(var(--c), .6); }
+
+  @media (max-width: 760px) { .painel { display: none; } #topo small { display: none; } }
+  @media (prefers-reduced-motion: reduce) { #estadoGrande.piscar, #ouvir, #iniciar { animation: none; } }
 </style>
 </head>
 <body>
 <div id="palco">
   <canvas id="hud" aria-hidden="true"></canvas>
-  <p id="titulo">J.A.R.V.I.S</p>
-  <p id="online"><i></i><span id="conexao">Online</span></p>
+  <span class="canto a"></span><span class="canto b"></span><span class="canto c"></span><span class="canto d"></span>
+
+  <header id="topo">
+    <div><h1>J.A.R.V.I.S</h1><small>JUST A RATHER VERY INTELLIGENT SYSTEM</small></div>
+    <div id="relogio"><div id="hora">00:00:00</div><small id="data"></small></div>
+  </header>
+
+  <aside id="esq" class="painel">
+    <h2>SISTEMA</h2>
+    <dl>
+      <dt>CÉREBRO</dt><dd id="pModo">—</dd>
+      <dt>MODELO</dt><dd id="pModelo">—</dd>
+      <dt>FONTE</dt><dd id="pFonte">—</dd>
+      <dt>DOCS</dt><dd id="pDocs">—</dd>
+      <dt>MSGS</dt><dd id="pMsgs">—</dd>
+    </dl>
+    <h2>FLUXO</h2>
+    <pre id="fluxo" aria-hidden="true"></pre>
+  </aside>
+
+  <aside id="dir" class="painel">
+    <h2>ESTADO</h2>
+    <div id="estadoGrande">PRONTO</div>
+    <h2>SINAL DE VOZ</h2>
+    <div id="medidor" aria-hidden="true"></div>
+    <h2>ELEVENLABS</h2>
+    <div>
+      <div class="barra"><i id="pCreditoBarra" style="width:0"></i></div>
+      <div class="legenda"><span id="pCredito">—</span><span id="pVoz">VOZ —</span></div>
+    </div>
+  </aside>
+
   <p id="estado" role="status"></p>
-  <button id="ouvir" type="button">Ouvir resposta</button>
+
+  <div id="boot">
+    <div id="bootCapa">
+      <h3>J.A.R.V.I.S</h3>
+      <p>SISTEMAS EM ESPERA</p>
+      <button id="iniciar" type="button">▶ INICIAR SISTEMAS</button>
+    </div>
+    <pre id="bootLog" aria-live="polite"></pre>
+  </div>
+  <button id="ouvir" type="button">▶ OUVIR RESPOSTA</button>
 </div>
 
 <script>
-const CONFIG = __CONFIG__;  // {estado: "ocioso"|"pensando"|"falando", audio: base64|null}
+const CONFIG = __CONFIG__;  // {estado: "ocioso"|"pensando"|"falando", audio: base64|null, painel: {...}}
 
 // ---- aparência por estado -------------------------------------------------
-const CORES = { ocioso: [18, 200, 242], pensando: [240, 168, 58], falando: [110, 232, 255] };
-const ROTULOS = { ocioso: "Pronto", pensando: "Pensando…", falando: "Falando" };
-const ROTACAO = { ocioso: 0.35, pensando: 2.4, falando: 0.9 };          // rad/s do anel orbital
-const DISPAROS_POR_SEG = { ocioso: 1.1, pensando: 14, falando: 4 };     // falando soma o volume
+const CORES = { ocioso: [0, 216, 255], pensando: [255, 170, 40], falando: [120, 240, 255] };
+const ROTULOS = { ocioso: "SISTEMAS ONLINE", pensando: "PROCESSANDO", falando: "TRANSMITINDO" };
+const CURTOS = { ocioso: "PRONTO", pensando: "PENSANDO", falando: "FALANDO" };
+const VELOCIDADE = { ocioso: 1, pensando: 4.5, falando: 1.8 };
 const REDUZIR = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const canvas = document.getElementById("hud");
-const ctx = canvas.getContext("2d");
-const rotulo = document.getElementById("estado");
-const botao = document.getElementById("ouvir");
+const $ = id => document.getElementById(id);
+const canvas = $("hud"), ctx = canvas.getContext("2d");
+const raiz = document.documentElement;
 
 let L = 0, A = 0, cx = 0, cy = 0, R = 0;
-let estado = CONFIG.estado, nivel = 0, acumulador = 0, tempo = 0, giro = 0;
+let estado = CONFIG.estado, nivel = 0, tempo = 0, giro = 0;
+let ligar = CONFIG.boot ? 0.05 : 1, alvoLigar = ligar, turbo = 0;  // inicialização: reator apagado -> aceso
 const cor = CORES[estado].slice();
 
 function mudarEstado(novo, texto) {
   estado = novo;
-  rotulo.textContent = texto || ROTULOS[novo];
+  $("estado").textContent = texto || ROTULOS[novo];
+  $("estadoGrande").textContent = CURTOS[novo];
+  $("estadoGrande").classList.toggle("piscar", novo === "pensando");
 }
 
-// ---- mini rede neural dentro do orbe (coordenadas de -1 a 1) ----------------
-const NOS = [{ x: 0, y: 0 }];
-for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2 - Math.PI / 2; NOS.push({ x: Math.cos(a) * 0.38, y: Math.sin(a) * 0.38 }); }
-for (let i = 0; i < 7; i++) { const a = (i + 0.5) / 7 * Math.PI * 2 - Math.PI / 2; NOS.push({ x: Math.cos(a) * 0.74, y: Math.sin(a) * 0.74 }); }
-NOS.forEach(n => { n.ativacao = 0; n.saidas = []; n.fase = Math.random() * 6.28; });
-const LIGACOES = [];
-for (const a of NOS) for (const b of NOS)
-  if (a !== b && Math.hypot(a.x - b.x, a.y - b.y) < 0.52) { const l = { a, b }; LIGACOES.push(l); a.saidas.push(l); }
-let pulsos = [];
-
-function disparar(no) {
-  if (!no.saidas.length) return;
-  pulsos.push({ lig: no.saidas[Math.floor(Math.random() * no.saidas.length)], t: 0, vel: 0.9 + Math.random() * 1.1 });
+// ---- sons de interface (sintetizados: nenhum arquivo de áudio) ------------------
+// O navegador só libera áudio depois de um clique; sem isso, os sons são ignorados em silêncio.
+let actx = null;
+function audioCtx() {
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  return actx;
 }
 
+const Som = {
+  ligado: CONFIG.sons !== false,
+  _mestre: null,
+  _pronto() {
+    if (!this.ligado || !actx || actx.state !== "running") return null;
+    if (!this._mestre) {  // volume geral + um eco curto, para soar "de cabine"
+      this._mestre = actx.createGain(); this._mestre.gain.value = 0.9;
+      const eco = actx.createDelay(); eco.delayTime.value = 0.11;
+      const retorno = actx.createGain(); retorno.gain.value = 0.22;
+      this._mestre.connect(actx.destination);
+      this._mestre.connect(eco); eco.connect(retorno); retorno.connect(eco); retorno.connect(actx.destination);
+    }
+    return actx;
+  },
+  tom(freq, dur, { tipo = "sine", vol = 0.06, ate = null, atraso = 0 } = {}) {
+    const c = this._pronto(); if (!c) return;
+    const t = c.currentTime + atraso, osc = c.createOscillator(), g = c.createGain();
+    osc.type = tipo; osc.frequency.setValueAtTime(freq, t);
+    if (ate) osc.frequency.exponentialRampToValueAtTime(ate, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(g); g.connect(this._mestre);
+    osc.start(t); osc.stop(t + dur + 0.03);
+  },
+  sopro(dur, { de = 200, ate = 3000, vol = 0.05, atraso = 0 } = {}) {  // ruído filtrado que "sobe"
+    const c = this._pronto(); if (!c) return;
+    const t = c.currentTime + atraso, buf = c.createBuffer(1, c.sampleRate * dur, c.sampleRate);
+    const d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const fonte = c.createBufferSource(), filtro = c.createBiquadFilter(), g = c.createGain();
+    fonte.buffer = buf; filtro.type = "bandpass"; filtro.Q.value = 6;
+    filtro.frequency.setValueAtTime(de, t); filtro.frequency.exponentialRampToValueAtTime(ate, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.7);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    fonte.connect(filtro); filtro.connect(g); g.connect(this._mestre); fonte.start(t);
+  },
+  clique()      { this.tom(2400, 0.03, { tipo: "square", vol: 0.02 }); },
+  bip()         { this.tom(1750, 0.06, { tipo: "square", vol: 0.025 }); },
+  ligar()       { this.tom(55, 2.4, { tipo: "sawtooth", ate: 330, vol: 0.035 }); this.sopro(2.2); },
+  pronto()      { this.tom(880, 0.16, { vol: 0.07 }); this.tom(1320, 0.4, { vol: 0.07, atraso: 0.13 }); },
+  processando() { for (let i = 0; i < 3; i++) this.tom(1100 + i * 250, 0.05, { tipo: "square", vol: 0.02, atraso: i * 0.07 }); },
+  resposta()    { this.tom(660, 0.09, { vol: 0.05 }); this.tom(990, 0.14, { vol: 0.05, atraso: 0.08 }); },
+};
+
+// ---- painéis com dados reais do Jarvis --------------------------------------
+const P = CONFIG.painel || {};
+$("pModo").textContent = P.modo || "—";
+$("pFonte").textContent = P.fonte || "—";
+$("pModelo").textContent = P.modelo || "—";
+$("pModelo").title = P.modelo || "";
+$("pDocs").textContent = P.docs != null ? `${P.docs} TRECHOS` : "—";
+$("pMsgs").textContent = P.mensagens != null ? String(P.mensagens).padStart(3, "0") : "—";
+$("pVoz").textContent = P.voz ? "VOZ ON" : "VOZ OFF";
+if (P.creditos && P.creditos.limite) {
+  const frac = P.creditos.restantes / P.creditos.limite;
+  $("pCreditoBarra").style.width = (Math.max(0, Math.min(1, frac)) * 100).toFixed(1) + "%";
+  $("pCredito").textContent = `${P.creditos.restantes.toLocaleString("pt-BR")} CR`;
+} else {
+  $("pCredito").textContent = P.creditos === null ? "OFFLINE" : "—";
+}
+
+const BARRAS_MEDIDOR = 18;
+$("medidor").innerHTML = "<i></i>".repeat(BARRAS_MEDIDOR);
+const barrasMedidor = [...$("medidor").children];
+
+function relogio() {
+  const d = new Date();
+  $("hora").textContent = d.toLocaleTimeString("pt-BR", { hour12: false });
+  $("data").textContent = d.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short", year: "numeric" }).toUpperCase();
+}
+
+// log de "fluxo": a cadeia de decisão do Jarvis rolando na tela
+const ETAPAS = ["BASE::TFIDF", "CLIMA::METEO", "DOCS::RAG", "WEB::DDG", "LLM::OLLAMA", "LLM::API", "VOZ::TTS", "ELIZA::RGX", "CTX::HIST", "NET::PING"];
+const linhasFluxo = [];
+function linhaFluxo() {
+  const hex = Math.floor(Math.random() * 0xffff).toString(16).toUpperCase().padStart(4, "0");
+  const etapa = ETAPAS[Math.floor(Math.random() * ETAPAS.length)];
+  const valor = (Math.random()).toFixed(3);
+  linhasFluxo.push(`0x${hex} ▸ ${etapa.padEnd(12)} ${valor}`);
+  if (linhasFluxo.length > 9) linhasFluxo.shift();
+  $("fluxo").textContent = linhasFluxo.join("\n");
+}
+for (let i = 0; i < 9; i++) linhaFluxo();
+
+// ---- geometria -------------------------------------------------------------
 function montar() {
   const dpr = window.devicePixelRatio || 1;
   L = canvas.clientWidth; A = canvas.clientHeight;
   canvas.width = L * dpr; canvas.height = A * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  cx = L / 2; cy = A * 0.46; R = Math.min(L * 0.5, A) * 0.2;
-  rotulo.style.top = (cy + R * 1.75 + 14) + "px";
+  cx = L / 2; cy = A * 0.47;
+  R = Math.min(L * 0.17, A * 0.19);
 }
 
 // ---- áudio: o volume real da fala comanda o HUD ------------------------------
-let audio = null, contexto = null, analisador = null, dados = null;
+let audio = null, contexto = null, analisador = null, dados = null, onda = null;
 
 function prepararAudio() {
-  if (contexto) return;
-  contexto = new (window.AudioContext || window.webkitAudioContext)();
+  if (analisador) return;
+  contexto = audioCtx();
   const fonte = contexto.createMediaElementSource(audio);  // só pode ser criado uma vez
   analisador = contexto.createAnalyser();
-  analisador.fftSize = 512;
+  analisador.fftSize = 1024;
   analisador.smoothingTimeConstant = 0.65;
   dados = new Uint8Array(analisador.frequencyBinCount);
+  onda = new Uint8Array(analisador.fftSize);
   fonte.connect(analisador);
   analisador.connect(contexto.destination);
 }
@@ -111,28 +301,178 @@ async function tocar() {
     prepararAudio();
     await contexto.resume();
     if (contexto.state !== "running") throw new Error("áudio bloqueado");
+    Som.resposta();
     await audio.play();
-    botao.style.display = "none";
+    $("ouvir").style.display = "none";
     mudarEstado("falando");
   } catch (erro) {  // navegador bloqueou o autoplay: precisa de um clique
-    mudarEstado("ocioso", "Resposta pronta");
-    botao.style.display = "block";
+    mudarEstado("ocioso", "RESPOSTA PRONTA");
+    $("ouvir").style.display = "block";
   }
 }
 
 function medirVolume() {
   if (!analisador || estado !== "falando") { nivel *= 0.9; return; }
   analisador.getByteFrequencyData(dados);
+  analisador.getByteTimeDomainData(onda);
   let soma = 0;
-  for (let i = 2; i < 40; i++) soma += dados[i];          // faixa da voz (~170 Hz a 3,4 kHz)
-  const bruto = Math.min(1, (soma / (38 * 255)) * 1.8);
+  for (let i = 4; i < 80; i++) soma += dados[i];          // faixa da voz (~170 Hz a 3,4 kHz)
+  const bruto = Math.min(1, (soma / (76 * 255)) * 1.8);
   nivel += (bruto - nivel) * 0.35;
 }
 
-// ---- animação --------------------------------------------------------------
+// ---- desenho ---------------------------------------------------------------
 const rgba = a => `rgba(${cor[0] | 0}, ${cor[1] | 0}, ${cor[2] | 0}, ${a})`;
+const TAU = Math.PI * 2;
 
-let ultimo = performance.now();
+function anel(r, a0, a1, largura, alfa) {
+  ctx.strokeStyle = rgba(alfa); ctx.lineWidth = largura;
+  ctx.beginPath(); ctx.arc(cx, cy, r, a0, a1); ctx.stroke();
+}
+
+function tracos(r, qtd, comp, rot, largura, alfa, cadaLongo = 0, compLongo = 0) {
+  ctx.strokeStyle = rgba(alfa); ctx.lineWidth = largura;
+  ctx.beginPath();
+  for (let i = 0; i < qtd; i++) {
+    const a = rot + i / qtd * TAU;
+    const c = cadaLongo && i % cadaLongo === 0 ? compLongo : comp;
+    ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    ctx.lineTo(cx + Math.cos(a) * (r + c), cy + Math.sin(a) * (r + c));
+  }
+  ctx.stroke();
+}
+
+function desenhar() {
+  ctx.clearRect(0, 0, L, A);
+  ctx.save();  // durante a inicialização o reator cresce e acende
+  const escala = 0.55 + 0.45 * Math.min(1, ligar);
+  ctx.globalAlpha = Math.min(1, ligar);
+  ctx.translate(cx, cy); ctx.scale(escala, escala); ctx.translate(-cx, -cy);
+  const respiro = REDUZIR ? 0.5 : Math.sin(tempo * 1.6) * 0.5 + 0.5;
+
+  // brilho de fundo
+  const rb = R * (2.6 + nivel);
+  const brilho = ctx.createRadialGradient(cx, cy, R * 0.3, cx, cy, rb);
+  brilho.addColorStop(0, rgba(0.22 + nivel * 0.25 + respiro * 0.05));
+  brilho.addColorStop(1, rgba(0));
+  ctx.fillStyle = brilho; ctx.fillRect(0, 0, L, A);
+
+  // retícula: linhas horizontais e verticais saindo do reator
+  ctx.lineWidth = 1;
+  for (const [x0, x1] of [[R * 2.15, L * 0.5 - 120], [-R * 2.15, -(L * 0.5 - 120)]]) {
+    const g = ctx.createLinearGradient(cx + x0, 0, cx + x1, 0);
+    g.addColorStop(0, rgba(0.5)); g.addColorStop(1, rgba(0));
+    ctx.strokeStyle = g; ctx.beginPath(); ctx.moveTo(cx + x0, cy); ctx.lineTo(cx + x1, cy); ctx.stroke();
+  }
+  tracos(R * 2.15, 4, R * 0.18, 0, 1.5, 0.55);
+
+  // escala de graus externa (gira devagar)
+  const rEsc = R * 1.9, rotEsc = -giro * 0.15;
+  tracos(rEsc, 180, 3, rotEsc, 1, 0.3, 5, 8);
+  ctx.fillStyle = rgba(0.55); ctx.font = "9px 'Share Tech Mono', monospace";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (let g = 0; g < 360; g += 30) {
+    const a = rotEsc + g / 360 * TAU;
+    ctx.fillText(String(g).padStart(3, "0"), cx + Math.cos(a) * (rEsc - 10), cy + Math.sin(a) * (rEsc - 10));
+  }
+
+  // arcos grossos interrompidos
+  const rArc = R * 1.62, rotArc = giro * 0.5;
+  ctx.save(); ctx.shadowColor = rgba(1); ctx.shadowBlur = 10;
+  for (const [i, f, w] of [[0, 0.28, 3], [0.36, 0.52, 3], [0.6, 0.9, 3], [0.93, 0.97, 6]])
+    anel(rArc, rotArc + i * TAU, rotArc + f * TAU, w, 0.85);
+  ctx.restore();
+  for (const [i, f] of [[0.05, 0.22], [0.66, 0.84]]) anel(rArc + 7, -rotArc + i * TAU, -rotArc + f * TAU, 1, 0.45);
+
+  // anel tracejado
+  ctx.save(); ctx.setLineDash([2, 5]); ctx.lineDashOffset = -giro * 20;
+  anel(R * 1.48, 0, TAU, 1.2, 0.45);
+  ctx.restore();
+
+  // varredura de radar (mais forte quando pensa)
+  const forcaRadar = estado === "pensando" ? 0.5 : 0.12;
+  if (ctx.createConicGradient) {
+    const ang = giro * 1.4;
+    const cone = ctx.createConicGradient(ang, cx, cy);
+    cone.addColorStop(0, rgba(forcaRadar)); cone.addColorStop(0.12, rgba(0)); cone.addColorStop(1, rgba(0));
+    ctx.fillStyle = cone;
+    ctx.beginPath(); ctx.arc(cx, cy, R * 1.44, 0, TAU); ctx.arc(cx, cy, R * 0.66, 0, TAU, true); ctx.fill();
+  }
+
+  // espectro radial da voz (ou ondulação ociosa)
+  const barras = 96, r0 = R * 1.18;
+  ctx.lineCap = "butt"; ctx.lineWidth = 2; ctx.strokeStyle = rgba(0.8);
+  ctx.beginPath();
+  for (let i = 0; i < barras; i++) {
+    const espelho = i < barras / 2 ? i : barras - 1 - i;
+    let v;
+    if (estado === "falando" && analisador) v = dados[4 + Math.floor(espelho / (barras / 2) * 70)] / 255;
+    else v = (Math.sin(i * 0.5 + tempo * 3) * 0.5 + 0.5) * (estado === "pensando" ? 0.35 : 0.08);
+    const a = i / barras * TAU - Math.PI / 2;
+    const r1 = r0 + 2 + v * R * 0.24;
+    ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+    ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+  }
+  ctx.stroke();
+  anel(R * 1.12, 0, TAU, 1, 0.35);
+
+  // anel segmentado com "perseguição" de brilho
+  const seg = 40, rs = R * 0.98, cabeca = (giro * 3) % seg;
+  for (let i = 0; i < seg; i++) {
+    const a0 = i / seg * TAU - giro * 0.3, a1 = a0 + TAU / seg * 0.72;
+    const dist = (cabeca - i + seg) % seg;
+    const extra = estado === "pensando" ? Math.max(0, 1 - dist / 8) : nivel * 0.6;
+    anel(rs, a0, a1, 6, 0.22 + extra * 0.75);
+  }
+
+  // marcas finas internas
+  tracos(R * 0.78, 72, 4, giro * 0.6, 1, 0.45, 6, 9);
+
+  // núcleo do reator: 10 placas trapezoidais
+  const ri = R * 0.44, re = R * 0.66, rotN = -giro * 0.8;
+  ctx.save(); ctx.shadowColor = rgba(1); ctx.shadowBlur = 12 + nivel * 20;
+  for (let i = 0; i < 10; i++) {
+    const a0 = rotN + i / 10 * TAU + 0.05, a1 = rotN + (i + 1) / 10 * TAU - 0.05;
+    ctx.fillStyle = rgba(0.18 + nivel * 0.4 + respiro * 0.06);
+    ctx.strokeStyle = rgba(0.9); ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, re, a0, a1); ctx.arc(cx, cy, ri, a1 - 0.03, a0 + 0.03, true); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+  anel(R * 0.4, 0, TAU, 2, 0.9);
+
+  // miolo luminoso
+  const rc = R * (0.3 + nivel * 0.08 + respiro * 0.015);
+  const miolo = ctx.createRadialGradient(cx, cy, 0, cx, cy, rc);
+  miolo.addColorStop(0, "rgba(255,255,255,0.95)");
+  miolo.addColorStop(0.35, rgba(0.9));
+  miolo.addColorStop(1, rgba(0.05));
+  ctx.save(); ctx.shadowColor = rgba(1); ctx.shadowBlur = 30 + nivel * 40;
+  ctx.fillStyle = miolo; ctx.beginPath(); ctx.arc(cx, cy, rc, 0, TAU); ctx.fill();
+  ctx.restore();
+
+  // osciloscópio embaixo
+  const yo = A - 40, x0 = L * 0.3, x1 = L * 0.7, w = x1 - x0;
+  ctx.strokeStyle = rgba(0.2); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x0, yo); ctx.lineTo(x1, yo); ctx.stroke();
+  ctx.save(); ctx.shadowColor = rgba(1); ctx.shadowBlur = 8;
+  ctx.strokeStyle = rgba(0.9); ctx.lineWidth = 1.5; ctx.beginPath();
+  const pts = 160;
+  for (let i = 0; i <= pts; i++) {
+    const t = i / pts, env = Math.sin(t * Math.PI);
+    let v;
+    if (estado === "falando" && onda) v = (onda[Math.floor(t * (onda.length - 1))] - 128) / 128 * 2.2;
+    else v = Math.sin(t * 30 + tempo * 6) * (estado === "pensando" ? 0.35 : 0.08) * Math.sin(tempo * 2 + t * 4);
+    const y = yo + v * 18 * env;
+    i ? ctx.lineTo(x0 + t * w, y) : ctx.moveTo(x0 + t * w, y);
+  }
+  ctx.stroke(); ctx.restore();
+  ctx.restore();  // fim da escala da inicialização
+}
+
+// ---- laço principal ----------------------------------------------------------
+let ultimo = performance.now(), proxFluxo = 0, proxRelogio = 0, acesas = -1;
 function quadro(agora) {
   const dt = Math.min(0.05, (agora - ultimo) / 1000);
   ultimo = agora; tempo += dt;
@@ -140,117 +480,80 @@ function quadro(agora) {
 
   const alvo = CORES[estado];  // a cor desliza até a do estado atual
   for (let i = 0; i < 3; i++) cor[i] += (alvo[i] - cor[i]) * Math.min(1, dt * 3);
-  giro += ROTACAO[estado] * (REDUZIR ? 0.2 : 1) * dt;
+  raiz.style.setProperty("--c", `${cor[0] | 0}, ${cor[1] | 0}, ${cor[2] | 0}`);
+  ligar += (alvoLigar - ligar) * Math.min(1, dt * 1.4);
+  turbo *= Math.exp(-dt * 0.9);
+  giro += VELOCIDADE[estado] * (REDUZIR ? 0.15 : 1) * dt * (1 + nivel + turbo);
 
-  let taxa = DISPAROS_POR_SEG[estado] + (estado === "falando" ? nivel * 30 : 0);
-  if (REDUZIR) taxa *= 0.25;
-  acumulador += taxa * dt;
-  while (acumulador >= 1) { disparar(NOS[Math.floor(Math.random() * NOS.length)]); acumulador -= 1; }
+  if (tempo > proxFluxo) { linhaFluxo(); proxFluxo = tempo + (estado === "pensando" ? 0.06 : estado === "falando" ? 0.25 : 0.9); }
+  if (tempo > proxRelogio) { relogio(); proxRelogio = tempo + 0.5; }
 
-  const chance = estado === "pensando" ? 0.8 : 0.5;
-  pulsos = pulsos.filter(p => {
-    p.t += p.vel * (estado === "pensando" ? 1.6 : 1) * dt;
-    if (p.t < 1) return true;
-    p.lig.b.ativacao = 1;
-    if (Math.random() < chance) disparar(p.lig.b);
-    return false;
-  });
-  for (const n of NOS) n.ativacao *= Math.exp(-dt * 3);
+  const n = Math.round(nivel * BARRAS_MEDIDOR * 1.3);
+  if (n !== acesas) { acesas = n; barrasMedidor.forEach((b, i) => b.classList.toggle("on", i < n)); }
 
   desenhar();
   requestAnimationFrame(quadro);
 }
 
-function desenhar() {
-  ctx.clearRect(0, 0, L, A);
-  const respiro = REDUZIR ? 0 : Math.sin(tempo * 1.4) * 0.5 + 0.5;
+// ---- sequência de inicialização --------------------------------------------------
+const esperar = ms => new Promise(r => setTimeout(r, REDUZIR ? 0 : ms));
 
-  // brilho de fundo
-  const raioBrilho = R * (2.3 + nivel * 0.9);
-  const brilho = ctx.createRadialGradient(cx, cy, R * 0.8, cx, cy, raioBrilho);
-  brilho.addColorStop(0, rgba(0.30 + nivel * 0.25 + respiro * 0.05));
-  brilho.addColorStop(1, rgba(0));
-  ctx.fillStyle = brilho;
-  ctx.beginPath(); ctx.arc(cx, cy, raioBrilho, 0, Math.PI * 2); ctx.fill();
+function linhasBoot() {
+  const ponto = (rotulo, valor) => `> ${rotulo} `.padEnd(34, ".") + ` ${valor}`;
+  return [
+    ponto("NÚCLEO J.A.R.V.I.S", "OK"),
+    ponto("BASE DE CONHECIMENTO", P.base != null ? `${P.base} FRASES` : "OK"),
+    ponto("ÍNDICE DE ANOTAÇÕES", P.docs != null ? `${P.docs} TRECHOS` : "OK"),
+    ponto("CÉREBRO", `${(P.modo || "auto").toUpperCase()} · ${(P.modelo || "—").toUpperCase()}`),
+    ponto("IA NA NUVEM", (P.nuvem || "—").toUpperCase()),
+    ponto("SÍNTESE DE VOZ", (P.motorVoz || "—").toUpperCase()),
+    ponto("PROTOCOLOS DE SEGURANÇA", "ATIVOS"),
+    "> TODOS OS SISTEMAS ONLINE",
+  ];
+}
 
-  // espectro radial da voz (só quando fala)
-  if (estado === "falando" && analisador) {
-    const barras = 72;
-    ctx.lineCap = "round"; ctx.lineWidth = 2.2; ctx.strokeStyle = rgba(0.75);
-    ctx.beginPath();
-    for (let i = 0; i < barras; i++) {
-      const espelho = i < barras / 2 ? i : barras - 1 - i;           // simétrico: esquerda = direita
-      const valor = dados[2 + Math.floor(espelho / (barras / 2) * 36)] / 255;
-      const a = i / barras * Math.PI * 2 - Math.PI / 2;
-      const r0 = R * 1.12, r1 = r0 + 4 + valor * R * 0.55;
-      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
-      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-    }
-    ctx.stroke();
+async function iniciarSistemas() {
+  $("iniciar").disabled = true;
+  try { await audioCtx().resume(); } catch (erro) { /* sem áudio: segue só no visual */ }
+  Som.clique(); Som.ligar();
+  $("bootCapa").style.opacity = 0;
+  setTimeout(() => { $("bootCapa").style.display = "none"; }, 600);
+  alvoLigar = 1; turbo = 7;
+
+  const log = $("bootLog");
+  for (const linha of linhasBoot()) {
+    for (let i = 1; i <= linha.length; i += 3) { log.textContent += linha.slice(i - 1, i + 2); await esperar(9); }
+    log.textContent += "\n";
+    Som.bip();
+    await esperar(240);
   }
+  Som.pronto();
+  await esperar(500);
+  $("palco").classList.remove("booting");
+  mudarEstado("ocioso", "SISTEMAS ONLINE");
 
-  // disco externo escuro com borda luminosa
-  ctx.save();
-  ctx.shadowColor = rgba(0.9); ctx.shadowBlur = 22 + nivel * 26;
-  ctx.fillStyle = "#050d11";
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
-  ctx.strokeStyle = rgba(0.18); ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
-
-  // disco interno
-  const ri = R * 0.76;
-  const miolo = ctx.createRadialGradient(cx, cy, 0, cx, cy, ri);
-  miolo.addColorStop(0, rgba(0.30 + nivel * 0.2));
-  miolo.addColorStop(1, rgba(0.10));
-  ctx.fillStyle = miolo;
-  ctx.beginPath(); ctx.arc(cx, cy, ri, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = rgba(0.55); ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(cx, cy, ri, 0, Math.PI * 2); ctx.stroke();
-
-  // mini rede neural
-  const k = ri * 0.82, px = n => cx + n.x * k, py = n => cy + n.y * k;
-  ctx.lineWidth = 1; ctx.strokeStyle = rgba(0.22);
-  ctx.beginPath();
-  for (const { a, b } of LIGACOES) { ctx.moveTo(px(a), py(a)); ctx.lineTo(px(b), py(b)); }
-  ctx.stroke();
-
-  ctx.globalCompositeOperation = "lighter";
-  for (const p of pulsos) {
-    const { a, b } = p.lig, t0 = Math.max(0, p.t - 0.25);
-    const x = px(a) + (px(b) - px(a)) * p.t, y = py(a) + (py(b) - py(a)) * p.t;
-    ctx.strokeStyle = rgba(0.8); ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(px(a) + (px(b) - px(a)) * t0, py(a) + (py(b) - py(a)) * t0);
-    ctx.lineTo(x, y); ctx.stroke();
+  if (CONFIG.saudacao) {  // a mesma voz das respostas, com o HUD reagindo ao volume
+    audio = new Audio("data:audio/mpeg;base64," + CONFIG.saudacao);
+    audio.addEventListener("ended", () => mudarEstado("ocioso"));
+    tocar();
   }
-  for (const n of NOS) {
-    const raio = 2.2 + n.ativacao * 2.6 + nivel * 1.5 + (REDUZIR ? 0 : Math.sin(tempo * 2 + n.fase) * 0.3);
-    ctx.fillStyle = rgba(0.12 + n.ativacao * 0.4);
-    ctx.beginPath(); ctx.arc(px(n), py(n), raio * 2.8, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = rgba(0.55 + n.ativacao * 0.45);
-    ctx.beginPath(); ctx.arc(px(n), py(n), raio, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.globalCompositeOperation = "source-over";
-
-  // anel orbital com 4 pontos
-  const ro = R * 1.38;
-  ctx.strokeStyle = rgba(0.30); ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(cx, cy, ro, 0, Math.PI * 2); ctx.stroke();
-  ctx.save();
-  ctx.shadowColor = rgba(1); ctx.shadowBlur = 10; ctx.fillStyle = rgba(1);
-  for (let i = 0; i < 4; i++) {
-    const a = giro + i * Math.PI / 2;
-    ctx.beginPath(); ctx.arc(cx + Math.cos(a) * ro, cy + Math.sin(a) * ro, 2.6, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.restore();
 }
 
 // ---- início ----------------------------------------------------------------
 new ResizeObserver(montar).observe(canvas);
 montar();
+relogio();
 mudarEstado(estado);
-botao.addEventListener("click", tocar);
+$("ouvir").addEventListener("click", tocar);
+$("iniciar").addEventListener("click", iniciarSistemas);
+
+if (CONFIG.boot) {
+  $("palco").classList.add("booting");
+  $("iniciar").focus({ preventScroll: true });
+} else if (Som.ligado && estado === "pensando") {
+  // sem clique nesta página o navegador pode recusar; aí fica em silêncio
+  audioCtx().resume().then(() => Som.processando()).catch(() => {});
+}
 
 if (CONFIG.audio) {
   audio = new Audio("data:audio/mpeg;base64," + CONFIG.audio);
